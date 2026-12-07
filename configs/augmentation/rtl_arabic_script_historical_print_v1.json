@@ -1,0 +1,41 @@
+{
+  "policy_id": "rtl_arabic_script_historical_print_v1",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Historical Arabic print/lithograph training augmentation policy. Preserves nuqta dots and harakat; forbids horizontal flipping and impulse speckles.",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.45,
+    "min_angle_deg": -2.0,
+    "max_angle_deg": 2.0
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.55,
+    "contrast_min": 0.8,
+    "contrast_max": 1.2,
+    "brightness_min": -20.0,
+    "brightness_max": 20.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.25,
+    "kernel_size": 3,
+    "sigma_min": 0.3,
+    "sigma_max": 0.75
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.35,
+    "gaussian_sigma_min": 2.0,
+    "gaussian_sigma_max": 7.5
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.25,
+    "max_shift_ratio": 0.025
+  }
+}

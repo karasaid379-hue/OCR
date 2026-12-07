@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MIRAS OCR – Local Annotation &amp; Review Tool (Phase P04)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>MIRAS OCR</strong>
+      <span class="subtitle">P04 Annotation &amp; Audit</span>
+    </div>
+
+    <div class="controls-row">
+      <label class="inline-field">
+        Page
+        <select id="page-select"></select>
+      </label>
+
+      <div id="profile-badges" class="badges"></div>
+      <div id="license-badge" class="badge"></div>
+    </div>
+
+    <div class="controls-row">
+      <label class="inline-field">
+        Role
+        <select id="role-select">
+          <option value="annotator">Annotator</option>
+          <option value="reviewer">Second Reviewer</option>
+        </select>
+      </label>
+      <label class="inline-field">
+        Actor ID
+        <input id="actor-id" type="text" value="annotator_01" />
+      </label>
+      <div class="btn-group">
+        <button id="mode-draw" class="tool-btn active" type="button" title="Click and drag to draw a new line box">Draw Box</button>
+        <button id="mode-select" class="tool-btn" type="button" title="Select, move, or resize an existing line box">Select / Adjust</button>
+        <button id="mode-pan" class="tool-btn" type="button" title="Drag to pan the page image">Pan</button>
+      </div>
+      <div class="btn-group">
+        <button id="zoom-out" class="tool-btn" type="button">-</button>
+        <span id="zoom-label" class="zoom-label">100%</span>
+        <button id="zoom-in" class="tool-btn" type="button">+</button>
+        <button id="zoom-fit" class="tool-btn" type="button">Fit</button>
+      </div>
+      <button id="btn-seed-p03" class="secondary-btn" type="button">Seed P03 Boxes</button>
+      <button id="btn-reload" class="secondary-btn" type="button">Reload JSON</button>
+    </div>
+  </header>
+
+  <div id="governance-banner" class="banner hidden"></div>
+
+  <main class="workspace">
+    <section class="canvas-pane">
+      <div id="canvas-wrap" class="canvas-wrap">
+        <canvas id="page-canvas"></canvas>
+      </div>
+      <div class="canvas-hint">
+        Tips: Mouse wheel zooms. Drag in <strong>Draw Box</strong> mode to create a line; use <strong>Select / Adjust</strong> to drag boxes or corner handles. Hold <kbd>Space</kbd> + drag to pan anytime.
+      </div>
+    </section>
+
+    <aside class="inspector-pane">
+      <div class="panel">
+        <h3>Lines on Page (<span id="line-count">0</span>)</h3>
+        <div id="line-list" class="line-list"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Selected Line Crop Preview</h3>
+        <div class="crop-box">
+          <img id="crop-preview" alt="Select or draw a line box to inspect crop" />
+          <span id="crop-empty-msg" class="muted">No box selected</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Line Attributes &amp; Unicode Transcription</h3>
+        <form id="line-form">
+          <div class="grid-2">
+            <label>Line ID
+              <input id="line-id" type="text" placeholder="auto (e.g. line_0001)" />
+            </label>
+            <label>Order Index
+              <input id="order-index" type="number" min="0" value="0" />
+            </label>
+            <label>Annotation Type
+              <select id="annotation-type">
+                <option value="text_line">text_line</option>
+                <option value="illegible_line">illegible_line</option>
+                <option value="non_text">non_text</option>
+              </select>
+            </label>
+            <label>Stream
+              <select id="stream-kind">
+                <option value="primary">primary</option>
+                <option value="footnote">footnote</option>
+                <option value="marginalia">marginalia</option>
+                <option value="non_text">non_text</option>
+              </select>
+            </label>
+            <label>Diacritics Status
+              <select id="diacritics-status">
+                <option value="absent">absent</option>
+                <option value="present">present</option>
+                <option value="partial">partial</option>
+                <option value="not_applicable">not_applicable</option>
+              </select>
+            </label>
+            <label>Review Status
+              <input id="review-status" type="text" readonly value="pending_review" />
+            </label>
+          </div>
+
+          <div class="grid-4">
+            <label>x_min <input id="bbox-xmin" type="number" min="0" /></label>
+            <label>y_min <input id="bbox-ymin" type="number" min="0" /></label>
+            <label>x_max <input id="bbox-xmax" type="number" min="1" /></label>
+            <label>y_max <input id="bbox-ymax" type="number" min="1" /></label>
+          </div>
+
+          <label class="block-label">
+            Raw Diplomatic Transcription (<code>text_raw</code> — exact UTF-8, never auto-normalized)
+            <textarea
+              id="text-raw"
+              rows="3"
+              dir="auto"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="Enter exact transcription preserving diacritics, Ottoman letters, Turkish İ/ı..."
+            ></textarea>
+          </label>
+
+          <div class="helper-group">
+            <span class="helper-title">Special Tokens:</span>
+            <button type="button" class="chip-btn" data-insert="[[ILLEGIBLE]]">[[ILLEGIBLE]]</button>
+            <button type="button" class="chip-btn" data-insert="[[UNCERTAIN:candidate]]">[[UNCERTAIN:...]]</button>
+            <button type="button" class="chip-btn" data-insert="[[LACUNA]]">[[LACUNA]]</button>
+            <button type="button" class="chip-btn" data-insert="[[STRIKE:text]]">[[STRIKE:...]]</button>
+            <button type="button" class="chip-btn" data-insert="[[SYMBOL]]">[[SYMBOL]]</button>
+          </div>
+
+          <div class="helper-group">
+            <span class="helper-title">Script Helpers:</span>
+            <button type="button" class="chip-btn" data-insert="پ">پ</button>
+            <button type="button" class="chip-btn" data-insert="چ">چ</button>
+            <button type="button" class="chip-btn" data-insert="ژ">ژ</button>
+            <button type="button" class="chip-btn" data-insert="گ">گ</button>
+            <button type="button" class="chip-btn" data-insert="ڭ">ڭ</button>
+            <button type="button" class="chip-btn" data-insert="ـ">ـ (tatweel)</button>
+            <button type="button" class="chip-btn" data-insert="َ">َ</button>
+            <button type="button" class="chip-btn" data-insert="ُ">ُ</button>
+            <button type="button" class="chip-btn" data-insert="ِ">ِ</button>
+            <button type="button" class="chip-btn" data-insert="ّ">ّ</button>
+            <button type="button" class="chip-btn" data-insert="ْ">ْ</button>
+            <button type="button" class="chip-btn" data-insert="İ">İ</button>
+            <button type="button" class="chip-btn" data-insert="ı">ı</button>
+            <button type="button" class="chip-btn" data-insert="â">â</button>
+            <button type="button" class="chip-btn" data-insert="î">î</button>
+            <button type="button" class="chip-btn" data-insert="û">û</button>
+          </div>
+
+          <label class="block-label">
+            Uncertainty Notes
+            <input id="uncertainty-notes" type="text" placeholder="Optional note on damaged ink, paleography, or ambiguity" />
+          </label>
+
+          <div class="derived-preview">
+            <div><strong>Derived <code>text_normalized</code>:</strong> <span id="preview-norm" dir="auto" class="mono"></span></div>
+            <div><strong>Derived <code>text_search</code>:</strong> <span id="preview-search" dir="auto" class="mono"></span></div>
+          </div>
+
+          <div id="status-msg" class="status-msg hidden"></div>
+
+          <div class="actions-row">
+            <button id="btn-save-line" class="primary-btn" type="submit">Save Line</button>
+            <button id="btn-delete-line" class="danger-btn" type="button">Delete Line</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="reviewer-panel" class="panel hidden">
+        <h3>Second Reviewer Decision</h3>
+        <label class="block-label">
+          Reviewer Comment
+          <input id="reviewer-comment" type="text" placeholder="Reason for approval, rejection, or correction" />
+        </label>
+        <div class="actions-row">
+          <button id="btn-review-accept" class="success-btn" type="button">Accept</button>
+          <button id="btn-review-correct" class="primary-btn" type="button">Save Correction</button>
+          <button id="btn-review-reject" class="danger-btn" type="button">Reject</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Audit Trail</h3>
+        <div id="audit-trail" class="audit-trail muted">No events yet.</div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

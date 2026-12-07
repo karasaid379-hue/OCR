@@ -2,19 +2,19 @@
 
 An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
 
-> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, and **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)** are complete. Annotation tools (P04) and CRNN recognition (P05+) have not been started yet.
+> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, and **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)** are complete. CRNN recognition (P05+) has not been started yet.
 
 ## Supported Profiles (Planned Architecture)
 
 MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maintains independent metadata, character inventories, normalization policies, and model checkpoints per profile:
 
 1. `tr_latin_print` — Modern Turkish printed text (Latin script, LTR)
-2. `ota_arabic_print` — Ottoman Turkish printed text (Arabic-derived script, RTL)
-3. `ota_arabic_handwritten` — Ottoman Turkish handwritten text (HTR, single defined style first, RTL)
+2. `ottoman_print` — Ottoman Turkish printed text (Arabic-derived script, RTL)
+3. `ottoman_handwritten` — Ottoman Turkish handwritten text (HTR, single defined style first, RTL)
 4. `ar_modern_print` — Modern Arabic printed text (RTL)
 5. `ar_historical_print` — Historical Arabic printed text (RTL)
-6. `ar_historical_handwritten` — Historical Arabic handwritten text (HTR, styles separated in metadata/experiments, RTL)
-7. `ar_quranic` — Future specialist Quran/Mushaf profile (outside initial MVP; requires dedicated specialist data and validation)
+6. `ar_handwritten` — Historical Arabic handwritten text (HTR, styles separated in metadata/experiments, RTL)
+7. `quran_mushaf_future` — Future specialist Quran/Mushaf profile (outside initial MVP; locked from general training until dedicated specialist policy and validation are approved)
 
 ## Key Documents
 
@@ -24,6 +24,9 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 - [docs/p01_ingestion.md](docs/p01_ingestion.md) — Phase P01 image/PDF ingestion architecture, data contracts, limits, and beginner guide
 - [docs/p02_preprocessing.md](docs/p02_preprocessing.md) — Phase P02 from-scratch preprocessing algorithms, pipeline order rules, and beginner guide
 - [docs/p03_layout_segmentation.md](docs/p03_layout_segmentation.md) — Phase P03 layout analysis, diacritic-safe line segmentation, reading order, and beginner guide
+- [docs/p04_data_governance_and_annotation.md](docs/p04_data_governance_and_annotation.md) — Phase P04 source registry, local annotation tool, leakage-safe splitting, and augmentation policy
+- [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, and `SPECIAL_TOKENS_V1` specification
+- [project_profiles.yaml](project_profiles.yaml) & [SOURCE_REGISTRY_TEMPLATE.csv](SOURCE_REGISTRY_TEMPLATE.csv) — Profile definitions and source/license registry template
 - [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
 
 ## Quick Verification (PowerShell in `c:\OCR`)
@@ -35,5 +38,9 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 .\.venv\Scripts\python.exe scripts\preprocess_visualize.py --synthetic-suite --output-dir outputs\p02_visuals
 .\.venv\Scripts\python.exe scripts\segment_layout.py --self-test
 .\.venv\Scripts\python.exe scripts\segment_layout.py --synthetic-suite --output-dir outputs\p03_layout
+.\.venv\Scripts\python.exe scripts\validate_source_registry.py --self-test
+.\.venv\Scripts\python.exe scripts\validate_source_registry.py --registry SOURCE_REGISTRY_TEMPLATE.csv
+.\.venv\Scripts\python.exe scripts\run_annotation_tool.py --self-test
+.\.venv\Scripts\python.exe scripts\build_dataset_splits.py --self-test
 .\.venv\Scripts\python.exe -m pytest -v
 ```

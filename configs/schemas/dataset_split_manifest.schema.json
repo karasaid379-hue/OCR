@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p04_dataset_split_manifest_v1.schema.json",
+  "title": "MIRAS OCR Dataset Split Manifest (p04_dataset_split_manifest_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_version",
+    "created_at_utc",
+    "profile_id",
+    "handwriting_style_filter",
+    "split_policy",
+    "split_granularity",
+    "random_seed",
+    "ratios",
+    "near_duplicate_hamming_threshold",
+    "require_second_review",
+    "source_registry_sha256",
+    "manifest_content_sha256",
+    "summary",
+    "excluded_records",
+    "near_duplicate_clusters",
+    "warnings",
+    "splits"
+  ],
+  "properties": {
+    "schema_version": { "const": "p04_dataset_split_manifest_v1" },
+    "dataset_version": { "type": "string", "minLength": 1 },
+    "created_at_utc": { "type": "string", "minLength": 1 },
+    "profile_id": {
+      "enum": [
+        "tr_latin_print",
+        "ottoman_print",
+        "ottoman_handwritten",
+        "ar_modern_print",
+        "ar_historical_print",
+        "ar_handwritten"
+      ]
+    },
+    "handwriting_style_filter": { "type": ["string", "null"] },
+    "split_policy": { "type": "string", "minLength": 1 },
+    "split_granularity": { "enum": ["document_or_writer", "page_prototype_only"] },
+    "random_seed": { "type": "integer" },
+    "ratios": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["train", "val", "test"],
+      "properties": {
+        "train": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "val": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "test": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "near_duplicate_hamming_threshold": { "type": "integer", "minimum": 0, "maximum": 64 },
+    "require_second_review": { "type": "boolean" },
+    "source_registry_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "manifest_content_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_eligible_clusters",
+        "total_eligible_pages",
+        "total_eligible_lines",
+        "total_excluded_records",
+        "split_cluster_counts",
+        "split_page_counts",
+        "split_line_counts"
+      ],
+      "properties": {
+        "total_eligible_clusters": { "type": "integer", "minimum": 0 },
+        "total_eligible_pages": { "type": "integer", "minimum": 0 },
+        "total_eligible_lines": { "type": "integer", "minimum": 0 },
+        "total_excluded_records": { "type": "integer", "minimum": 0 },
+        "split_cluster_counts": { "$ref": "#/$defs/split_counts" },
+        "split_page_counts": { "$ref": "#/$defs/split_counts" },
+        "split_line_counts": { "$ref": "#/$defs/split_counts" }
+      }
+    },
+    "excluded_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["level", "source_id", "document_id", "page_id", "line_id", "profile_id", "reasons"],
+        "properties": {
+          "level": { "enum": ["page", "line"] },
+          "source_id": { "type": "string", "minLength": 1 },
+          "document_id": { "type": "string", "minLength": 1 },
+          "page_id": { "type": "string", "minLength": 1 },
+          "line_id": { "type": ["string", "null"] },
+          "profile_id": { "type": "string", "minLength": 1 },
+          "reasons": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "near_duplicate_clusters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cluster_id", "page_ids", "reason"],
+        "properties": {
+          "cluster_id": { "type": "string", "minLength": 1 },
+          "page_ids": { "type": "array", "minItems": 2, "items": { "type": "string", "minLength": 1 } },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "splits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["train", "val", "test"],
+      "properties": {
+        "train": { "type": "array", "items": { "$ref": "#/$defs/split_entry" } },
+        "val": { "type": "array", "items": { "$ref": "#/$defs/split_entry" } },
+        "test": { "type": "array", "items": { "$ref": "#/$defs/split_entry" } }
+      }
+    }
+  },
+  "$defs": {
+    "split_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["train", "val", "test"],
+      "properties": {
+        "train": { "type": "integer", "minimum": 0 },
+        "val": { "type": "integer", "minimum": 0 },
+        "test": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "split_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cluster_id",
+        "source_id",
+        "document_id",
+        "work_group_id",
+        "page_id",
+        "page_index",
+        "line_id",
+        "order_index",
+        "profile_id",
+        "language_code",
+        "script_code",
+        "reading_direction",
+        "text_modality",
+        "handwriting_style",
+        "writer_id",
+        "page_image_rel_path",
+        "page_image_sha256",
+        "page_dhash_hex",
+        "crop_rel_path",
+        "crop_sha256",
+        "bbox",
+        "text_raw",
+        "text_normalized",
+        "text_search",
+        "diacritics_status",
+        "review_status",
+        "license_status",
+        "permitted_uses"
+      ],
+      "properties": {
+        "cluster_id": { "type": "string", "minLength": 1 },
+        "source_id": { "type": "string", "minLength": 1 },
+        "document_id": { "type": "string", "minLength": 1 },
+        "work_group_id": { "type": "string", "minLength": 1 },
+        "page_id": { "type": "string", "minLength": 1 },
+        "page_index": { "type": "integer", "minimum": 0 },
+        "line_id": { "type": "string", "minLength": 1 },
+        "order_index": { "type": "integer", "minimum": 0 },
+        "profile_id": { "type": "string", "minLength": 1 },
+        "language_code": { "enum": ["tr", "ota", "ar"] },
+        "script_code": { "enum": ["Latn", "Arab"] },
+        "reading_direction": { "enum": ["ltr", "rtl"] },
+        "text_modality": { "enum": ["printed", "handwritten"] },
+        "handwriting_style": { "type": ["string", "null"] },
+        "writer_id": { "type": ["string", "null"] },
+        "page_image_rel_path": { "type": "string", "minLength": 1 },
+        "page_image_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "page_dhash_hex": { "type": ["string", "null"] },
+        "crop_rel_path": { "type": ["string", "null"] },
+        "crop_sha256": {
+          "anyOf": [
+            { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            { "type": "null" }
+          ]
+        },
+        "bbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x_min", "y_min", "x_max", "y_max", "coordinate_frame"],
+          "properties": {
+            "x_min": { "type": "integer", "minimum": 0 },
+            "y_min": { "type": "integer", "minimum": 0 },
+            "x_max": { "type": "integer", "minimum": 1 },
+            "y_max": { "type": "integer", "minimum": 1 },
+            "coordinate_frame": { "const": "original_page" }
+          }
+        },
+        "text_raw": { "type": "string" },
+        "text_normalized": { "type": "string" },
+        "text_search": { "type": "string" },
+        "diacritics_status": { "enum": ["present", "absent", "partial", "not_applicable"] },
+        "review_status": { "enum": ["pending_review", "accepted", "corrected"] },
+        "license_status": { "const": "approved" },
+        "permitted_uses": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

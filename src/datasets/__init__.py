@@ -1,0 +1,101 @@
+"""Public API for MIRAS OCR Phase P04 data governance, registry, splitting, and augmentation."""
+
+from __future__ import annotations
+
+from src.datasets.augmentation import (
+    DEFAULT_AUGMENTATION_DIR,
+    AugmentationConfig,
+    AugmentationResult,
+    TrainingAugmentor,
+    apply_contrast_brightness,
+    apply_mild_gaussian_blur,
+    apply_scan_noise,
+    apply_small_rotation,
+    apply_subtle_perspective,
+)
+from src.datasets.exceptions import (
+    AugmentationPolicyError,
+    DatasetGovernanceError,
+    DatasetLeakageError,
+    DatasetSchemaValidationError,
+    InsufficientSplitClustersError,
+    LicenseGovernanceError,
+    ProfileValidationError,
+    SourceRegistryValidationError,
+)
+from src.datasets.hashing import (
+    compute_page_dhash,
+    find_near_duplicate_pairs,
+    hamming_distance_64,
+)
+from src.datasets.profiles import (
+    DEFAULT_PROFILES_PATH,
+    ProfileRegistry,
+    ProfileSpec,
+)
+from src.datasets.schemas import (
+    load_dataset_schema,
+    validate_dataset_split_manifest,
+    validate_document_record,
+    validate_source_record,
+)
+from src.datasets.source_registry import (
+    DEFAULT_SOURCE_REGISTRY_PATH,
+    EXPECTED_CSV_COLUMNS,
+    AccessControlPolicy,
+    EligibilityDecision,
+    LicenseStatus,
+    PermittedUse,
+    SourceRecord,
+    SourceRegistry,
+)
+from src.datasets.splitter import (
+    SPLIT_NAMES,
+    SplitConfig,
+    build_leakage_safe_split_manifest,
+    save_split_manifest,
+    verify_no_split_leakage,
+)
+
+__all__ = [
+    "AccessControlPolicy",
+    "AugmentationConfig",
+    "AugmentationPolicyError",
+    "AugmentationResult",
+    "DEFAULT_AUGMENTATION_DIR",
+    "DEFAULT_PROFILES_PATH",
+    "DEFAULT_SOURCE_REGISTRY_PATH",
+    "DatasetGovernanceError",
+    "DatasetLeakageError",
+    "DatasetSchemaValidationError",
+    "EXPECTED_CSV_COLUMNS",
+    "EligibilityDecision",
+    "InsufficientSplitClustersError",
+    "LicenseGovernanceError",
+    "LicenseStatus",
+    "PermittedUse",
+    "ProfileRegistry",
+    "ProfileSpec",
+    "ProfileValidationError",
+    "SPLIT_NAMES",
+    "SourceRecord",
+    "SourceRegistry",
+    "SourceRegistryValidationError",
+    "SplitConfig",
+    "TrainingAugmentor",
+    "apply_contrast_brightness",
+    "apply_mild_gaussian_blur",
+    "apply_scan_noise",
+    "apply_small_rotation",
+    "apply_subtle_perspective",
+    "build_leakage_safe_split_manifest",
+    "compute_page_dhash",
+    "find_near_duplicate_pairs",
+    "hamming_distance_64",
+    "load_dataset_schema",
+    "save_split_manifest",
+    "validate_dataset_split_manifest",
+    "validate_document_record",
+    "validate_source_record",
+    "verify_no_split_leakage",
+]

@@ -1,0 +1,41 @@
+{
+  "policy_id": "ltr_printed_conservative_v1",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Conservative training-time augmentation policy for modern Turkish Latin printed lines.",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.45,
+    "min_angle_deg": -1.5,
+    "max_angle_deg": 1.5
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.5,
+    "contrast_min": 0.85,
+    "contrast_max": 1.15,
+    "brightness_min": -15.0,
+    "brightness_max": 15.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.25,
+    "kernel_size": 3,
+    "sigma_min": 0.35,
+    "sigma_max": 0.85
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.35,
+    "gaussian_sigma_min": 2.0,
+    "gaussian_sigma_max": 7.0
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.25,
+    "max_shift_ratio": 0.02
+  }
+}

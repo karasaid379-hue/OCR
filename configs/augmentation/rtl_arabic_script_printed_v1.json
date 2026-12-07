@@ -1,0 +1,41 @@
+{
+  "policy_id": "rtl_arabic_script_printed_v1",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Dot- and diacritic-preserving training augmentation policy for modern Arabic and Ottoman printed lines. Horizontal flipping and salt-and-pepper speckles are strictly forbidden.",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.4,
+    "min_angle_deg": -1.5,
+    "max_angle_deg": 1.5
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.45,
+    "contrast_min": 0.85,
+    "contrast_max": 1.15,
+    "brightness_min": -14.0,
+    "brightness_max": 14.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.2,
+    "kernel_size": 3,
+    "sigma_min": 0.3,
+    "sigma_max": 0.7
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.3,
+    "gaussian_sigma_min": 1.5,
+    "gaussian_sigma_max": 5.5
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.2,
+    "max_shift_ratio": 0.02
+  }
+}
