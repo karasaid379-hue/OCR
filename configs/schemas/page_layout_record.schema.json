@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p03_page_layout_v1.schema.json",
+  "title": "MIRAS OCR Page Layout Record (p03_page_layout_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "created_at_utc",
+    "document_id",
+    "page_id",
+    "page_index",
+    "profile_id",
+    "reading_direction",
+    "config_name",
+    "source_file_name",
+    "source_sha256",
+    "original_dimensions",
+    "working_dimensions",
+    "binarization_provenance",
+    "coordinate_transform",
+    "component_summary",
+    "regions",
+    "lines",
+    "reading_order_graph",
+    "requires_manual_review",
+    "manual_review_reasons",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": { "const": "p03_page_layout_v1" },
+    "created_at_utc": { "type": "string", "minLength": 1 },
+    "document_id": { "type": ["string", "null"] },
+    "page_id": { "type": "string", "minLength": 1 },
+    "page_index": { "type": "integer", "minimum": 0 },
+    "profile_id": { "type": ["string", "null"] },
+    "reading_direction": { "enum": ["ltr", "rtl"] },
+    "config_name": { "type": "string", "minLength": 1 },
+    "source_file_name": { "type": ["string", "null"] },
+    "source_sha256": { "type": ["string", "null"] },
+    "original_dimensions": { "$ref": "#/$defs/dimensions" },
+    "working_dimensions": { "$ref": "#/$defs/dimensions" },
+    "binarization_provenance": {
+      "type": "object",
+      "required": [
+        "input_mode",
+        "input_color_space",
+        "policy_used",
+        "threshold_value",
+        "polarity",
+        "ink_ratio",
+        "crop_source_policy",
+        "crop_image_mode"
+      ],
+      "properties": {
+        "input_mode": { "type": "string" },
+        "input_color_space": { "type": "string" },
+        "policy_used": {
+          "enum": ["provided_binary", "internal_otsu", "internal_adaptive", "internal_global"]
+        },
+        "threshold_value": { "type": ["integer", "null"] },
+        "polarity": { "type": "string" },
+        "ink_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "crop_source_policy": { "enum": ["working_continuous", "working_binary"] },
+        "crop_image_mode": { "type": "string" }
+      }
+    },
+    "coordinate_transform": {
+      "type": "object",
+      "required": [
+        "original_width",
+        "original_height",
+        "working_width",
+        "working_height",
+        "rotation_deg",
+        "center_x",
+        "center_y",
+        "working_frame",
+        "is_identity"
+      ],
+      "properties": {
+        "original_width": { "type": "integer", "minimum": 1 },
+        "original_height": { "type": "integer", "minimum": 1 },
+        "working_width": { "type": "integer", "minimum": 1 },
+        "working_height": { "type": "integer", "minimum": 1 },
+        "rotation_deg": { "type": "number" },
+        "center_x": { "type": "number" },
+        "center_y": { "type": "number" },
+        "working_frame": { "enum": ["original_page", "working_deskewed"] },
+        "is_identity": { "type": "boolean" }
+      }
+    },
+    "component_summary": {
+      "type": "object",
+      "required": [
+        "total_components",
+        "role_counts",
+        "median_body_height_px",
+        "median_body_width_px",
+        "connectivity"
+      ],
+      "properties": {
+        "total_components": { "type": "integer", "minimum": 0 },
+        "role_counts": { "type": "object" },
+        "median_body_height_px": { "type": "number", "minimum": 0.0 },
+        "median_body_width_px": { "type": "number", "minimum": 0.0 },
+        "connectivity": { "enum": [4, 8] }
+      }
+    },
+    "regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "region_id",
+          "page_index",
+          "region_class",
+          "stream",
+          "order_index",
+          "direction",
+          "parent_region_id",
+          "anchor_line_id",
+          "original_bbox",
+          "original_polygon",
+          "working_bbox",
+          "line_ids",
+          "quality"
+        ],
+        "properties": {
+          "region_id": { "type": "string", "minLength": 1 },
+          "page_index": { "type": "integer", "minimum": 0 },
+          "region_class": {
+            "enum": [
+              "text_block",
+              "column",
+              "paragraph",
+              "header",
+              "footnote",
+              "marginalia",
+              "page_number",
+              "table",
+              "image",
+              "separator",
+              "unknown"
+            ]
+          },
+          "stream": { "enum": ["primary", "footnote", "marginalia", "non_text"] },
+          "order_index": { "type": ["integer", "null"], "minimum": 0 },
+          "direction": { "enum": ["ltr", "rtl"] },
+          "parent_region_id": { "type": ["string", "null"] },
+          "anchor_line_id": { "type": ["string", "null"] },
+          "original_bbox": { "$ref": "#/$defs/bbox" },
+          "original_polygon": { "$ref": "#/$defs/polygon" },
+          "working_bbox": { "$ref": "#/$defs/bbox" },
+          "line_ids": { "type": "array", "items": { "type": "string" } },
+          "quality": { "$ref": "#/$defs/quality" }
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "line_id",
+          "page_index",
+          "region_id",
+          "column_id",
+          "stream",
+          "order_index",
+          "direction",
+          "original_bbox",
+          "original_polygon",
+          "working_bbox",
+          "core_ink_bbox",
+          "baseline_y",
+          "crop_width",
+          "crop_height",
+          "crop_mode",
+          "crop_file_name",
+          "crop_sha256",
+          "quality"
+        ],
+        "properties": {
+          "line_id": { "type": "string", "minLength": 1 },
+          "page_index": { "type": "integer", "minimum": 0 },
+          "region_id": { "type": "string", "minLength": 1 },
+          "column_id": { "type": ["string", "null"] },
+          "stream": { "enum": ["primary", "footnote", "marginalia", "non_text"] },
+          "order_index": { "type": "integer", "minimum": 0 },
+          "direction": { "enum": ["ltr", "rtl"] },
+          "original_bbox": { "$ref": "#/$defs/bbox" },
+          "original_polygon": { "$ref": "#/$defs/polygon" },
+          "working_bbox": { "$ref": "#/$defs/bbox" },
+          "core_ink_bbox": { "$ref": "#/$defs/bbox" },
+          "baseline_y": { "type": "number" },
+          "crop_width": { "type": "integer", "minimum": 1 },
+          "crop_height": { "type": "integer", "minimum": 1 },
+          "crop_mode": { "type": "string" },
+          "crop_file_name": { "type": ["string", "null"] },
+          "crop_sha256": { "type": ["string", "null"] },
+          "quality": { "$ref": "#/$defs/quality" }
+        }
+      }
+    },
+    "reading_order_graph": {
+      "type": "object",
+      "required": [
+        "reading_direction",
+        "region_nodes",
+        "line_nodes",
+        "edges",
+        "ordering_confidence",
+        "is_ambiguous",
+        "ambiguity_reasons"
+      ],
+      "properties": {
+        "reading_direction": { "enum": ["ltr", "rtl"] },
+        "region_nodes": { "type": "array" },
+        "line_nodes": { "type": "array" },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_id", "target_id", "edge_type"],
+            "properties": {
+              "source_id": { "type": "string" },
+              "target_id": { "type": "string" },
+              "edge_type": {
+                "enum": [
+                  "next_in_flow",
+                  "column_transition",
+                  "footnote_supplement",
+                  "marginal_anchor_candidate"
+                ]
+              }
+            }
+          }
+        },
+        "ordering_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "is_ambiguous": { "type": "boolean" },
+        "ambiguity_reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "requires_manual_review": { "type": "boolean" },
+    "manual_review_reasons": { "type": "array", "items": { "type": "string" } },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "dimensions": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "required": ["x_min", "y_min", "x_max", "y_max", "coordinate_frame"],
+      "properties": {
+        "x_min": { "type": "integer", "minimum": 0 },
+        "y_min": { "type": "integer", "minimum": 0 },
+        "x_max": { "type": "integer", "minimum": 1 },
+        "y_max": { "type": "integer", "minimum": 1 },
+        "coordinate_frame": { "enum": ["original_page", "working_deskewed"] }
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "required": ["points", "coordinate_frame"],
+      "properties": {
+        "points": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number" }
+          }
+        },
+        "coordinate_frame": { "enum": ["original_page", "working_deskewed"] }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": [
+        "confidence",
+        "ink_ratio",
+        "component_count",
+        "diacritic_component_count",
+        "touches_page_border",
+        "has_neighbor_intrusion",
+        "possibly_merged",
+        "requires_manual_review",
+        "warnings"
+      ],
+      "properties": {
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "ink_ratio": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "component_count": { "type": "integer", "minimum": 0 },
+        "diacritic_component_count": { "type": "integer", "minimum": 0 },
+        "touches_page_border": { "type": "boolean" },
+        "has_neighbor_intrusion": { "type": "boolean" },
+        "possibly_merged": { "type": "boolean" },
+        "requires_manual_review": { "type": "boolean" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

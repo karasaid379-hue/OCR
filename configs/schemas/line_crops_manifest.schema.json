@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p03_line_crops_manifest_v1.schema.json",
+  "title": "MIRAS OCR Line Crops Manifest (p03_line_crops_manifest_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "created_at_utc",
+    "document_id",
+    "page_id",
+    "page_index",
+    "profile_id",
+    "reading_direction",
+    "source_file_name",
+    "source_sha256",
+    "line_count",
+    "lines"
+  ],
+  "properties": {
+    "schema_version": { "const": "p03_line_crops_manifest_v1" },
+    "created_at_utc": { "type": "string", "minLength": 1 },
+    "document_id": { "type": ["string", "null"] },
+    "page_id": { "type": "string", "minLength": 1 },
+    "page_index": { "type": "integer", "minimum": 0 },
+    "profile_id": { "type": ["string", "null"] },
+    "reading_direction": { "enum": ["ltr", "rtl"] },
+    "source_file_name": { "type": ["string", "null"] },
+    "source_sha256": { "type": ["string", "null"] },
+    "line_count": { "type": "integer", "minimum": 0 },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "line_id",
+          "page_id",
+          "page_index",
+          "profile_id",
+          "region_id",
+          "direction",
+          "order_index",
+          "stream",
+          "crop_path",
+          "crop_sha256",
+          "crop_width",
+          "crop_height",
+          "original_bbox",
+          "original_polygon",
+          "working_bbox",
+          "warnings"
+        ],
+        "properties": {
+          "line_id": { "type": "string", "minLength": 1 },
+          "page_id": { "type": "string", "minLength": 1 },
+          "page_index": { "type": "integer", "minimum": 0 },
+          "profile_id": { "type": ["string", "null"] },
+          "region_id": { "type": "string", "minLength": 1 },
+          "direction": { "enum": ["ltr", "rtl"] },
+          "order_index": { "type": "integer", "minimum": 0 },
+          "stream": { "enum": ["primary", "footnote", "marginalia", "non_text"] },
+          "crop_path": { "type": "string", "minLength": 1 },
+          "crop_sha256": { "type": "string", "minLength": 64 },
+          "crop_width": { "type": "integer", "minimum": 1 },
+          "crop_height": { "type": "integer", "minimum": 1 },
+          "original_bbox": { "type": "object" },
+          "original_polygon": { "type": "object" },
+          "working_bbox": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}
