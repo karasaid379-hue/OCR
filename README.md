@@ -1,0 +1,31 @@
+# MIRAS OCR
+
+An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
+
+> **Project Status:** **Phase P00 (Development Environment & Technical Foundation)** is active. No image ingestion, preprocessing, segmentation, or OCR/HTR recognition modules have been implemented yet.
+
+## Supported Profiles (Planned Architecture)
+
+MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maintains independent metadata, character inventories, normalization policies, and model checkpoints per profile:
+
+1. `tr_latin_print` — Modern Turkish printed text (Latin script, LTR)
+2. `ota_arabic_print` — Ottoman Turkish printed text (Arabic-derived script, RTL)
+3. `ota_arabic_handwritten` — Ottoman Turkish handwritten text (HTR, single defined style first, RTL)
+4. `ar_modern_print` — Modern Arabic printed text (RTL)
+5. `ar_historical_print` — Historical Arabic printed text (RTL)
+6. `ar_historical_handwritten` — Historical Arabic handwritten text (HTR, styles separated in metadata/experiments, RTL)
+7. `ar_quranic` — Future specialist Quran/Mushaf profile (outside initial MVP; requires dedicated specialist data and validation)
+
+## Key Documents
+
+- [AGENTS.md](AGENTS.md) — Engineering rules, from-scratch policy, and mandatory phase workflow
+- [MIRAS_OCR_MASTER_PLAN.md](MIRAS_OCR_MASTER_PLAN.md) — Full technical specification and 15-phase roadmap
+- [docs/environment_setup.md](docs/environment_setup.md) — Hardware/software assessment, Windows PowerShell setup, and beginner explanations
+- [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130`)
+
+## Quick Verification (PowerShell in `c:\OCR`)
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_environment.py --require-cuda
+.\.venv\Scripts\python.exe -m pytest -v tests\unit\test_p00_environment.py
+```

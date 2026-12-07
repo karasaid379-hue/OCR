@@ -1,0 +1,16 @@
+MIRAS OCR - 15 ASAMALI TAM PROMPT PAKETI
+
+Bu pakette MIRAS_OCR_15_Asama_Antigravity_Promptlari.md dosyasi bulunur.
+Dosyada ortak proje talimatlari, P00-P14 asamalarinin ayrintili promptlari,
+asama onay promptu, hata duzeltme promptu ve asamalar arasi kontrol listesi vardir.
+
+KULLANIM:
+1. Markdown dosyasini MIRAS-OCR proje klasorune kopyalayin.
+2. Antigravity'de MIRAS-OCR klasorunu workspace olarak acin.
+3. Once ortak proje talimatini Antigravity'ye verin.
+4. Sonra yalnizca P00 promptunu gonderin.
+5. Antigravity'nin once analiz ve plan sunmasini bekleyin.
+6. Plani kontrol edip onaylamadan kod degisikligi yaptirmayin.
+7. P00 testleri tamamlanmadan P01'e gecmeyin.
+
+Not: Promptlar kodun hatasiz olacagini garanti etmez; her asamada test ve insan kontrolu gerekir.

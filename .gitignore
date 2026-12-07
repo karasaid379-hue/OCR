@@ -1,0 +1,69 @@
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode and packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Test, coverage, type-checking, and lint caches
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# OS, temporary, and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+*.swp
+.vscode/
+.idea/
+
+# Raw and derived datasets (keep source scans and derived data out of Git)
+data/raw/
+data/processed/
+data/page_regions/
+data/lines/
+data/annotations/
+data/splits/
+data/manifests/
+
+# Generated outputs and experiment logs
+outputs/
+runs/
+wandb/
+lightning_logs/
+docs/experiments/runs/
+*.log
+
+# Model weights and checkpoints
+models/checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+
+# Secrets and private credentials
+.env
+.env.*
+!.env.example
+*secret*
+*credentials*
+*.pem
+*.key
+*.pfx

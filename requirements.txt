@@ -1,0 +1,18 @@
+# MIRAS OCR - P00 Reproducible Dependency Manifest (Single Source of Truth)
+#
+# Target Platform : Windows 11 (64-bit, AMD64), Python 3.13.x
+# GPU Acceleration: PyTorch CUDA 13.0 runtime (+cu130), compatible with
+#                   NVIDIA Driver 591.44 (driver max CUDA: 13.1).
+#
+# Reinstall in a fresh Python 3.13 virtual environment (PowerShell in c:\OCR):
+#   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+#
+# CPU-only fallback (for machines without a compatible NVIDIA GPU):
+#   .\.venv\Scripts\python.exe -m pip install torch numpy pillow pytest
+
+--extra-index-url https://download.pytorch.org/whl/cu130
+
+torch==2.14.1+cu130
+numpy==2.5.5
+pillow==13.0.0
+pytest==9.2.0
