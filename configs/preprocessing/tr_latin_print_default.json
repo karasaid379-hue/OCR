@@ -1,0 +1,42 @@
+{
+  "recipe_name": "tr_latin_print_default",
+  "profile_id": "tr_latin_print",
+  "description": "Conservative candidate recipe for Modern Turkish printed text: grayscale -> 3x3 median -> deskew (Otsu binarization disabled by default until P06 recognition validation).",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "median_filter",
+      "enabled": true,
+      "params": {
+        "kernel_size": 3,
+        "border_mode": "reflect"
+      }
+    },
+    {
+      "operation": "deskew",
+      "enabled": true,
+      "params": {
+        "min_angle_deg": -15.0,
+        "max_angle_deg": 15.0,
+        "angle_step_deg": 0.5,
+        "min_correction_deg": 0.25,
+        "border_mode": "constant"
+      }
+    },
+    {
+      "operation": "otsu_threshold",
+      "enabled": false,
+      "params": {
+        "polarity": "dark_ink_on_light"
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "recipe_name": "arabic_ottoman_conservative",
+  "profile_id": "ar_modern_print",
+  "description": "Dot- and diacritic-preserving candidate recipe for Arabic and Ottoman Turkish scans: grayscale -> deskew only; median, adaptive threshold, and opening are explicitly disabled by default until P07+ experiments verify nuqta/harakat preservation.",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "median_filter",
+      "enabled": false,
+      "params": {
+        "kernel_size": 3,
+        "border_mode": "reflect"
+      }
+    },
+    {
+      "operation": "deskew",
+      "enabled": true,
+      "params": {
+        "min_angle_deg": -15.0,
+        "max_angle_deg": 15.0,
+        "angle_step_deg": 0.5,
+        "min_correction_deg": 0.25,
+        "border_mode": "constant"
+      }
+    },
+    {
+      "operation": "adaptive_threshold",
+      "enabled": false,
+      "params": {
+        "block_size": 31,
+        "c_offset": 10.0,
+        "method": "mean",
+        "polarity": "dark_ink_on_light"
+      }
+    },
+    {
+      "operation": "opening",
+      "enabled": false,
+      "params": {
+        "shape": "rectangle",
+        "kernel_size": 3
+      }
+    }
+  ]
+}

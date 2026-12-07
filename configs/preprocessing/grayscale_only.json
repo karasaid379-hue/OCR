@@ -1,0 +1,16 @@
+{
+  "recipe_name": "grayscale_only",
+  "profile_id": null,
+  "description": "Minimal BT.601 luminance conversion baseline (RGB/RGBA -> GRAY) with no filtering or binarization.",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    }
+  ]
+}

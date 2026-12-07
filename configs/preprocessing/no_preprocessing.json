@@ -1,0 +1,7 @@
+{
+  "recipe_name": "no_preprocessing",
+  "profile_id": null,
+  "description": "Mandatory zero-operation baseline preserving raw ingested pixels for future OCR/HTR ablation comparisons.",
+  "expected_input_mode": null,
+  "steps": []
+}
