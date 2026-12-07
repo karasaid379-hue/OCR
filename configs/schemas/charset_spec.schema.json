@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p05_charset_spec_v1.schema.json",
+  "title": "MIRAS OCR Profile Character Set Specification (p05_charset_spec_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "charset_policy_id",
+    "charset_version",
+    "profile_id",
+    "language_code",
+    "script_code",
+    "reading_direction",
+    "blank_index",
+    "blank_symbol",
+    "description",
+    "characters"
+  ],
+  "properties": {
+    "schema_version": { "const": "p05_charset_spec_v1" },
+    "charset_policy_id": { "type": "string", "minLength": 1 },
+    "charset_version": { "type": "string", "minLength": 1 },
+    "profile_id": {
+      "enum": [
+        "tr_latin_print",
+        "ottoman_print",
+        "ottoman_handwritten",
+        "ar_modern_print",
+        "ar_historical_print",
+        "ar_handwritten"
+      ]
+    },
+    "language_code": { "enum": ["tr", "ota", "ar"] },
+    "script_code": { "enum": ["Latn", "Arab"] },
+    "reading_direction": { "enum": ["ltr", "rtl"] },
+    "blank_index": { "const": 0 },
+    "blank_symbol": { "const": "<CTC_BLANK>" },
+    "description": { "type": "string", "minLength": 1 },
+    "characters": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1
+      }
+    }
+  }
+}

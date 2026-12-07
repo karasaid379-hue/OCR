@@ -1,0 +1,22 @@
+{
+  "schema_version": "p05_charset_spec_v1",
+  "charset_policy_id": "ar_historical_print_v1",
+  "charset_version": "ar_historical_print_v1.0.0",
+  "profile_id": "ar_historical_print",
+  "language_code": "ar",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "blank_index": 0,
+  "blank_symbol": "<CTC_BLANK>",
+  "description": "Historical Arabic printed/lithograph OCR vocabulary kept distinct from modern Arabic print.",
+  "characters": [
+    " ",
+    "ء", "آ", "أ", "ؤ", "إ", "ئ", "ا", "ب", "ة", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ى", "ي",
+    "ٮ", "ٯ", "ڢ", "ڧ",
+    "ـ",
+    "ً", "ٌ", "ٍ", "َ", "ُ", "ِ", "ّ", "ْ", "ٓ", "ٔ", "ٕ", "ٰ",
+    "٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "،", "؛", "؟", "٪", "٭", "«", "»", ".", ",", ":", "!", "?", "'", "\"", "(", ")", "[", "]", "-", "–", "/"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": "p05_charset_spec_v1",
+  "charset_policy_id": "ottoman_arabic_print_v1",
+  "charset_version": "ottoman_arabic_print_v1.0.0",
+  "profile_id": "ottoman_print",
+  "language_code": "ota",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "blank_index": 0,
+  "blank_symbol": "<CTC_BLANK>",
+  "description": "Ottoman Turkish printed (Naskh/Nesih) Arabic-derived script OCR vocabulary preserving Ottoman/Persian letters and hamza/harakat.",
+  "characters": [
+    " ",
+    "ء", "آ", "أ", "ؤ", "إ", "ئ", "ا", "ب", "پ", "ة", "ت", "ث", "ج", "چ", "ح", "خ", "د", "ذ", "ر", "ز", "ژ", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ک", "گ", "ڭ", "ل", "م", "ن", "ه", "ۀ", "ہ", "ھ", "و", "ى", "ي", "ی",
+    "ـ",
+    "ً", "ٌ", "ٍ", "َ", "ُ", "ِ", "ّ", "ْ", "ٓ", "ٔ", "ٕ", "ٰ",
+    "٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩",
+    "۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "،", "؛", "؟", "٪", "«", "»", ".", ",", ":", "!", "'", "\"", "(", ")", "[", "]", "-", "–", "/"
+  ]
+}
