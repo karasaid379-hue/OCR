@@ -2,7 +2,7 @@
 
 An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
 
-> **Project Status:** **Phase P00 (Development Environment & Technical Foundation)** is active. No image ingestion, preprocessing, segmentation, or OCR/HTR recognition modules have been implemented yet.
+> **Project Status:** **Phase P00 (Environment)** is complete and **Phase P01 (Image & PDF Ingestion)** is implemented (`src/ingestion/`). Preprocessing (P02), layout segmentation (P03), and CRNN recognition (P05+) have not been started yet.
 
 ## Supported Profiles (Planned Architecture)
 
@@ -21,11 +21,13 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 - [AGENTS.md](AGENTS.md) — Engineering rules, from-scratch policy, and mandatory phase workflow
 - [MIRAS_OCR_MASTER_PLAN.md](MIRAS_OCR_MASTER_PLAN.md) — Full technical specification and 15-phase roadmap
 - [docs/environment_setup.md](docs/environment_setup.md) — Hardware/software assessment, Windows PowerShell setup, and beginner explanations
-- [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130`)
+- [docs/p01_ingestion.md](docs/p01_ingestion.md) — Phase P01 image/PDF ingestion architecture, data contracts, limits, and beginner guide
+- [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
 
 ## Quick Verification (PowerShell in `c:\OCR`)
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\check_environment.py --require-cuda
-.\.venv\Scripts\python.exe -m pytest -v tests\unit\test_p00_environment.py
+.\.venv\Scripts\python.exe scripts\ingest_smoke.py --self-test
+.\.venv\Scripts\python.exe -m pytest -v tests\unit\test_p00_environment.py tests\unit\test_p01_ingestion.py
 ```
