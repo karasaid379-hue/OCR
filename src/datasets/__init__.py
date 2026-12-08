@@ -62,7 +62,18 @@ from src.datasets.splitter import (
     save_split_manifest,
     verify_no_split_leakage,
 )
+from src.datasets.ar_historical_synthetic_corpus import (
+    prepare_ar_historical_synthetic_experiment,
+)
 from src.datasets.ar_synthetic_corpus import prepare_ar_synthetic_experiment
+from src.datasets.historical_audit import (
+    HISTORICAL_DOC_META_SCHEMA_VERSION,
+    HistoricalDocumentMetadataRecord,
+    audit_arabic_script_language_indicators,
+    load_and_validate_historical_document_metadata,
+    summarize_historical_metadata,
+    validate_historical_document_metadata,
+)
 from src.datasets.tr_synthetic_corpus import (
     SyntheticExperimentArtifacts,
     prepare_tr_synthetic_experiment,
@@ -89,6 +100,8 @@ __all__ = [
     "DatasetValidationReport",
     "EXPECTED_CSV_COLUMNS",
     "EligibilityDecision",
+    "HISTORICAL_DOC_META_SCHEMA_VERSION",
+    "HistoricalDocumentMetadataRecord",
     "InsufficientSplitClustersError",
     "LicenseGovernanceError",
     "LicenseStatus",
@@ -110,19 +123,24 @@ __all__ = [
     "apply_scan_noise",
     "apply_small_rotation",
     "apply_subtle_perspective",
+    "audit_arabic_script_language_indicators",
     "build_leakage_safe_split_manifest",
     "build_manifest_dataloader",
     "compute_page_dhash",
     "find_near_duplicate_pairs",
     "hamming_distance_64",
+    "load_and_validate_historical_document_metadata",
     "load_dataset_schema",
     "load_preprocessing_recipe",
+    "prepare_ar_historical_synthetic_experiment",
     "prepare_ar_synthetic_experiment",
     "prepare_tr_synthetic_experiment",
     "render_dataset_validation_markdown",
     "save_split_manifest",
+    "summarize_historical_metadata",
     "validate_dataset_split_manifest",
     "validate_document_record",
+    "validate_historical_document_metadata",
     "validate_source_record",
     "validate_split_manifest_for_training",
     "verify_no_split_leakage",

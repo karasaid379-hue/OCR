@@ -41,8 +41,15 @@ ARABIC_SHORT_VOWEL_MARKS: frozenset[str] = frozenset(
 
 ARABIC_HAMZA_ALEF_CHARS: frozenset[str] = frozenset("ءآأؤإئا")
 
-# Standard Arabic letter joining classes (Unicode ArabicShaping.txt).
-ARABIC_DUAL_JOINING: frozenset[str] = frozenset("بتثجحخسشصضطظعغفقكلمنهيئ")
+# Historical Arabic print/lithograph letters (dotless rasm and Maghrebi pointing) & rubric star.
+ARABIC_HISTORICAL_ARCHAIC_LETTERS: frozenset[str] = frozenset("ٮٯڢڧ")
+ARABIC_HISTORICAL_RUBRIC_SYMBOLS: frozenset[str] = frozenset("٭")
+# Diagnostic indicator characters from Ottoman Turkish, Persian, or Urdu Arabic-script orthographies.
+# Absence of these characters does NOT prove a document is Arabic (language must come from metadata).
+ARABIC_SCRIPT_NON_ARABIC_INDICATOR_CHARS: frozenset[str] = frozenset("پچژگڭکیہٹڈڑے")
+
+# Standard + historical Arabic letter joining classes (Unicode ArabicShaping.txt).
+ARABIC_DUAL_JOINING: frozenset[str] = frozenset("بتثجحخسشصضطظعغفقكلمنهيئٮٯڢڧ")
 ARABIC_RIGHT_JOINING: frozenset[str] = frozenset("اأإآدذرزوؤةى")
 ARABIC_NON_JOINING: frozenset[str] = frozenset("ء")
 
@@ -50,7 +57,7 @@ EASTERN_ARABIC_DIGITS: str = "٠١٢٣٤٥٦٧٨٩"
 WESTERN_DIGITS: str = "0123456789"
 
 ARABIC_PUNCTUATION_CHARS: frozenset[str] = frozenset(
-    "，؛؟٪«».,:!?'\"""()[]-–/"
+    "،؛؟٪٭«».,:!?'\"""()[]-–/"
 )
 
 _ALEF_SEARCH_MAP: dict[int, str] = str.maketrans(
@@ -58,6 +65,15 @@ _ALEF_SEARCH_MAP: dict[int, str] = str.maketrans(
         "أ": "ا",
         "إ": "ا",
         "آ": "ا",
+    }
+)
+# Opt-in search-only mapping for unambiguous Maghrebi / dotless-qaf historical letters.
+# Intentionally excludes 'ٮ' (U+066E) because it is 5-way ambiguous (ب/ت/ث/ن/ي) and must never be guessed.
+_HISTORICAL_ARCHAIC_SEARCH_MAP: dict[int, str] = str.maketrans(
+    {
+        "ڢ": "ف",
+        "ڧ": "ق",
+        "ٯ": "ق",
     }
 )
 _EASTERN_TO_WESTERN_TRANS = str.maketrans(EASTERN_ARABIC_DIGITS, WESTERN_DIGITS)
@@ -85,6 +101,10 @@ def _classify_role(ch: str) -> str:
         return "tatweel"
     if ch in ARABIC_HARAKAT_MARKS or unicodedata.category(ch) == "Mn":
         return "combining_mark"
+    if ch in ARABIC_HISTORICAL_ARCHAIC_LETTERS:
+        return "historical_arabic_letter"
+    if ch in ARABIC_HISTORICAL_RUBRIC_SYMBOLS:
+        return "historical_rubric_symbol"
     if ch in ARABIC_HAMZA_ALEF_CHARS:
         return "hamza_or_alef_letter"
     if ch in ARABIC_DUAL_JOINING or ch in ARABIC_RIGHT_JOINING:
@@ -190,6 +210,25 @@ class ArabicTextForms:
             "text_normalized": self.text_normalized,
             "text_search_diacritic_insensitive": self.text_search_diacritic_insensitive,
             "text_search_alef_diacritic_insensitive": self.text_search_alef_diacritic_insensitive,
+        }
+
+
+@dataclass(frozen=True)
+class HistoricalArabicTextForms:
+    """Separated diplomatic raw, NFC normalized, and opt-in historical search representations."""
+
+    text_raw: str
+    text_normalized: str
+    text_search_diacritic_insensitive: str
+    text_search_historical_folded: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Serialize all separated historical Arabic text representations."""
+        return {
+            "text_raw": self.text_raw,
+            "text_normalized": self.text_normalized,
+            "text_search_diacritic_insensitive": self.text_search_diacritic_insensitive,
+            "text_search_historical_folded": self.text_search_historical_folded,
         }
 
 
@@ -476,4 +515,51 @@ def build_arabic_search_variants(text_raw: str) -> ArabicTextForms:
         text_normalized=text_norm,
         text_search_diacritic_insensitive=text_search,
         text_search_alef_diacritic_insensitive=text_search_alef,
+    )
+
+
+def compute_diacritic_density(text: str) -> float:
+    """Compute per-line harakat-to-base-letter density ``harakat_count / max(1, base_letter_count)``."""
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str; got {type(text).__name__}.")
+    audit = audit_arabic_combining_sequences(text)
+    if audit.harakat_count == 0:
+        return 0.0
+    return round(audit.harakat_count / max(1, audit.base_letter_count), 6)
+
+
+def classify_diacritic_density_bucket(density: float) -> str:
+    """Map a numeric diacritic density ratio into a deterministic stratification bucket."""
+    if density <= 0.0:
+        return "unvocalized_0.00"
+    if density <= 0.25:
+        return "sparse_0.01_to_0.25"
+    return "dense_gt_0.25"
+
+
+def fold_historical_arabic_archaic_letters_for_search(text: str) -> str:
+    """Opt-in search-only folding of unambiguous archaic/Maghrebi letters (``ڢ->ف``, ``ڧ/ٯ->ق``).
+
+    Never mutates ``text_raw`` or ``text_normalized``, never folds ``ة/ه`` or ``ى/ي``,
+    and never guesses 5-way ambiguous dotless ``ٮ`` (U+066E).
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str; got {type(text).__name__}.")
+    return text.translate(_HISTORICAL_ARCHAIC_SEARCH_MAP)
+
+
+def build_historical_arabic_search_variants(text_raw: str) -> HistoricalArabicTextForms:
+    """Build diplomatic ``text_normalized`` and opt-in historical search fields without altering ``text_raw``."""
+    text_norm, text_search = derive_normalized_and_search_text(
+        text_raw,
+        profile_id="ar_historical_print",
+        normalization_policy_id="ar_historical_norm_v1",
+    )
+    folded_archaic = fold_historical_arabic_archaic_letters_for_search(text_search)
+    folded_full = normalize_arabic_alef_variants_for_search(folded_archaic)
+    return HistoricalArabicTextForms(
+        text_raw=text_raw,
+        text_normalized=text_norm,
+        text_search_diacritic_insensitive=text_search,
+        text_search_historical_folded=folded_full,
     )

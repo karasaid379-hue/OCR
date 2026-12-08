@@ -153,7 +153,7 @@ def tokenize_words_whitespace(text: str) -> tuple[str, ...]:
     return tuple(text.split())
 
 
-_ARABIC_DETACH_PUNCT_RE = re.compile(r"([،؛؟٪«».,:!?\'\"()\[\]\-–/])")
+_ARABIC_DETACH_PUNCT_RE = re.compile(r"([،؛؟٪٭«».,:!?\'\"()\[\]\-–/])")
 
 
 def tokenize_words_arabic_punctuation_detached(text: str) -> tuple[str, ...]:
@@ -367,6 +367,11 @@ class EvaluatedLineSample:
     pred_text_search: str = ""
     diacritics_status: str = "not_applicable"
     search_metrics: LineMetricResult | None = None
+    printing_period: str = "unspecified"
+    printing_region: str = "unspecified"
+    damage_level: str = "unspecified"
+    diacritic_density: float | None = None
+    diacritic_density_bucket: str = "not_applicable"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize evaluated line sample."""
@@ -399,6 +404,17 @@ class EvaluatedLineSample:
             payload["search_metrics"] = (
                 self.search_metrics.to_dict() if self.search_metrics is not None else None
             )
+        if (
+            self.profile_id == "ar_historical_print"
+            or self.printing_period != "unspecified"
+            or self.damage_level != "unspecified"
+            or self.diacritic_density is not None
+        ):
+            payload["printing_period"] = self.printing_period
+            payload["printing_region"] = self.printing_region
+            payload["damage_level"] = self.damage_level
+            payload["diacritic_density"] = self.diacritic_density
+            payload["diacritic_density_bucket"] = self.diacritic_density_bucket
         return payload
 
 
@@ -418,6 +434,9 @@ def build_evaluated_line_sample(
     preprocessing_recipe: str = "no_preprocessing",
     measured_contrast_range: float | None = None,
     diacritics_status: str = "not_applicable",
+    printing_period: str = "unspecified",
+    printing_region: str = "unspecified",
+    damage_level: str = "unspecified",
 ) -> EvaluatedLineSample:
     """Create an ``EvaluatedLineSample`` computing separate raw, normalized, and search metrics."""
     ref_norm, ref_search = derive_normalized_and_search_text(
@@ -433,6 +452,18 @@ def build_evaluated_line_sample(
     raw_res = compute_line_metrics(ref_text_raw, pred_text_raw)
     norm_res = compute_line_metrics(ref_norm, pred_norm)
     search_res = compute_line_metrics(ref_search, pred_search)
+
+    diac_density: float | None = None
+    diac_bucket = "not_applicable"
+    if profile_id.startswith("ar_") or profile_id.startswith("ottoman_"):
+        from src.unicode_text.arabic_unicode import (
+            classify_diacritic_density_bucket,
+            compute_diacritic_density,
+        )
+
+        diac_density = compute_diacritic_density(ref_text_raw)
+        diac_bucket = classify_diacritic_density_bucket(diac_density)
+
     return EvaluatedLineSample(
         line_id=line_id,
         document_id=document_id,
@@ -454,6 +485,11 @@ def build_evaluated_line_sample(
         pred_text_search=pred_search,
         diacritics_status=diacritics_status,
         search_metrics=search_res,
+        printing_period=printing_period,
+        printing_region=printing_region,
+        damage_level=damage_level,
+        diacritic_density=diac_density,
+        diacritic_density_bucket=diac_bucket,
     )
 
 
@@ -515,7 +551,14 @@ def evaluate_line_predictions(
             "per_source": _group_aggregate(samples, lambda s: s.source_id),
         }
 
-    from src.unicode_text.arabic_unicode import normalize_arabic_alef_variants_for_search
+    from src.unicode_text.arabic_unicode import (
+        fold_historical_arabic_archaic_letters_for_search,
+        normalize_arabic_alef_variants_for_search,
+    )
+
+    is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
+        s.profile_id == "ar_historical_print" for s in samples
+    )
 
     overall_search = aggregate_line_metrics(
         (s.search_metrics or s.normalized_metrics) for s in samples
@@ -528,6 +571,23 @@ def evaluate_line_predictions(
         for s in samples
     ]
     overall_alef_search = aggregate_line_metrics(alef_search_results)
+
+    hist_folded_results = (
+        [
+            compute_line_metrics(
+                normalize_arabic_alef_variants_for_search(
+                    fold_historical_arabic_archaic_letters_for_search(s.ref_text_search)
+                ),
+                normalize_arabic_alef_variants_for_search(
+                    fold_historical_arabic_archaic_letters_for_search(s.pred_text_search)
+                ),
+            )
+            for s in samples
+        ]
+        if is_historical_arabic
+        else []
+    )
+    overall_hist_folded = aggregate_line_metrics(hist_folded_results) if is_historical_arabic else None
 
     # Secondary punctuation-detached WER diagnostic for Arabic print lines.
     raw_punct_word_aligns = [
@@ -558,6 +618,32 @@ def evaluate_line_predictions(
             "macro_wer": round(macro_w, 6),
         }
 
+    arabic_tok_diag: dict[str, Any] = {
+        "alef_and_diacritic_insensitive_search": overall_alef_search.to_dict(),
+        "punctuation_detached_wer": {
+            "raw": _agg_word_only(raw_punct_word_aligns),
+            "search_diacritic_insensitive": _agg_word_only(search_punct_word_aligns),
+        },
+    }
+    if overall_hist_folded is not None:
+        arabic_tok_diag["search_historical_archaic_folded"] = overall_hist_folded.to_dict()
+
+    raw_policy_desc = (
+        "Exact diplomatic UTF-8 code-point comparison on text_raw preserving archaic/Maghrebi "
+        "letters (ٮ ٯ ڢ ڧ), rubric stars (٭), superscript alef (ٰ), harakat, tatweel, "
+        "hamza/alef variants, ة/ه, ى/ي, and unexpanded classical abbreviations."
+        if is_historical_arabic
+        else "Exact diplomatic UTF-8 code-point comparison on text_raw preserving harakat, tatweel, "
+        "hamza/alef variants (ء آ أ ؤ إ ئ ا), ta marbuta vs ha (ة/ه), and alif maqsura vs ya (ى/ي)."
+    )
+    norm_policy_desc = (
+        "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
+        "preserves archaic/Maghrebi letters (ٮ ٯ ڢ ڧ), ٭, ٰ, harakat, tatweel, ة/ه, ى/ي, and abbreviations."
+        if is_historical_arabic
+        else "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
+        "preserves Arabic harakat, tatweel, hamza variants, ة/ه, and ى/ي."
+    )
+
     return {
         "metrics_definition": {
             "cer_formula": "(substitutions + deletions + insertions) / number_of_reference_characters",
@@ -566,15 +652,9 @@ def evaluate_line_predictions(
                 "whitespace_split (primary WER); punctuation_detached_arabic diagnostic also reported "
                 "separating Arabic/Latin punctuation marks while keeping attached prefixes (و/ال) intact."
             ),
-            "raw_metric_policy": (
-                "Exact diplomatic UTF-8 code-point comparison on text_raw preserving harakat, tatweel, "
-                "hamza/alef variants (ء آ أ ؤ إ ئ ا), ta marbuta vs ha (ة/ه), and alif maqsura vs ya (ى/ي)."
-            ),
+            "raw_metric_policy": raw_policy_desc,
             "normalized_metric_policy_id": normalization_policy_id,
-            "normalized_metric_description": (
-                "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
-                "preserves Arabic harakat, tatweel, hamza variants, ة/ه, and ى/ي."
-            ),
+            "normalized_metric_description": norm_policy_desc,
             "search_metric_description": (
                 "Separate diacritic- and tatweel-insensitive search comparison (text_search); "
                 "never overwrites text_raw or text_normalized, and preserves ة vs ه and ى vs ي."
@@ -585,13 +665,7 @@ def evaluate_line_predictions(
             "normalized": overall_norm.to_dict(),
             "search_diacritic_insensitive": overall_search.to_dict(),
         },
-        "arabic_tokenization_diagnostics": {
-            "alef_and_diacritic_insensitive_search": overall_alef_search.to_dict(),
-            "punctuation_detached_wer": {
-                "raw": _agg_word_only(raw_punct_word_aligns),
-                "search_diacritic_insensitive": _agg_word_only(search_punct_word_aligns),
-            },
-        },
+        "arabic_tokenization_diagnostics": arabic_tok_diag,
         "per_document": _group_aggregate(samples, lambda s: s.document_id, include_search=True),
         "per_source": _group_aggregate(samples, lambda s: s.source_id, include_search=True),
     }

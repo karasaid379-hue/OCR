@@ -61,3 +61,31 @@ Do **not** invent ad-hoc placeholders such as `???`, `[?]`, `<unk>`, or `[illegi
    - **Save Correction** (`review_status = "corrected"`, recording both previous and corrected text/box), or
    - **Reject** (`review_status = "rejected"`, excluded from all training splits).
 3. Every action appends an immutable `AuditEvent` to `audit_trail` inside the `p04_page_annotations_v1` JSON file.
+
+---
+
+## 5. Phase P08 Addendum — Historical Arabic Printed OCR (`ar_historical_diplomatic_v1`)
+
+Historical printed Arabic books (19th- and early-20th-century Bulaq/Beirut movable type, stone lithographs, and Maghrebi early prints) follow **diplomatic transcription** rather than modern editorial standardization. A domain-knowledgeable philological reviewer must sign off on any real archival edition before training.
+
+### 5.1. Diplomatic Preservation Rules (`text_raw`)
+
+1. **Archaic & Regional Print Letters (`ar_historical_print_v1`):**
+   - Preserve Maghrebi *feh* (`ڢ` `U+06A2`) and Maghrebi *qaf* (`ڧ` `U+06A7`) verbatim; never rewrite them to Mashriqi `ف` / `ق` in `text_raw` or `text_normalized`.
+   - Preserve genuinely dotless letterforms printed by worn/archaic type (`ٮ` `U+066E` dotless *beh* tooth, `ٯ` `U+066F` dotless *qaf*) verbatim; **never** guess a dotted consonant (`ب ت ث ن ي`) for `ٮ`.
+2. **Classical Orthography, Defective Alef, Tatweel & Abbreviations:**
+   - Preserve superscript dagger *alef* (`ٰ` `U+0670`, e.g., `هٰذَا`, `ذٰلِكَ`, `رَحْمٰنُ`, `إِبْرٰهِيمُ`), historical *hamza* spellings (`مسئلة`, `مائة`), letterpress *tatweel* justification (`ـ` `U+0640`), and five-pointed rubric stars (`٭` `U+066D`) verbatim.
+   - Keep unexpanded classical abbreviations (`اهـ` for *intaha*, `الخ`, `ص`) exactly as printed.
+   - Record every visible *haraka* verbatim in canonical Unicode `NFC` order and set `diacritics_status` accurately (`present`, `partial`, `absent`).
+3. **Damaged Impressions, Ink Bleed & Physical Gaps:**
+   - When broken metal type, ink starvation, paper tears, or verso bleed-through obscure text, **never** silently reconstruct missing letters from memory.
+   - Record uncertainty explicitly in `text_raw` using `SPECIAL_TOKENS_V1` (`[[ILLEGIBLE]]`, `[[UNCERTAIN:<candidate>]]`, `[[LACUNA]]`, `[[STRIKE:<text>]]`, `[[SYMBOL]]`).
+   - Unresolved `[[...]]` lines remain in `p04_page_annotations_v1` ground truth for scholarly traceability, while `SplitConfig(exclude_special_token_lines=True)` deterministically excludes them from CTC training targets.
+4. **Language vs. Script & Main Text vs. Marginalia Separation:**
+   - **Never infer `language_code="ar"` solely from Arabic script.** Verify per document against catalog/edition metadata so Ottoman Turkish (`ota`), Persian (`fa`), or Urdu (`ur`) imprints in composite volumes (*majmu'a*) are never mixed into `ar_historical_print`.
+   - Separate printed main text (`stream="primary"` / `"footnote"`) from marginal catchwords/commentaries (`stream="marginalia"`) and separate **handwritten** reader notes into `ar_handwritten` / `ottoman_handwritten` HTR profiles rather than `ar_historical_print`.
+5. **Non-Destructive Derived Fields (`ar_historical_norm_v1` vs. Search Variants):**
+   - `text_raw`: Verbatim diplomatic UTF-8 transcription.
+   - `text_normalized` (`ar_historical_norm_v1`): Unicode `NFC` + collapsed horizontal ASCII whitespace **only**; preserves `ٮ ٯ ڢ ڧ ٭ ٰ`, *tatweel*, *harakat*, *hamza* variants, `ة/ه`, `ى/ي`, and abbreviations.
+   - `text_search`: Strips *harakat* and *tatweel* only.
+   - `text_search_historical_folded` (opt-in historical search helper): Folds unambiguous `ڢ -> ف`, `ڧ/ٯ -> ق`, and `أ/إ/آ -> ا` for modern keyword retrieval while **never** guessing 5-way-ambiguous `ٮ` (`U+066E`) and **never** collapsing `ة/ه` or `ى/ي`.

@@ -1,0 +1,48 @@
+{
+  "schema_version": "p08_profile_config_v1",
+  "profile_id": "ar_historical_print",
+  "language_code": "ar",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "recognition_task": "OCR",
+  "text_modality": "printed",
+  "writing_style": "historical_arabic_print_multi_tradition",
+  "charset_policy_id": "ar_historical_print_v1",
+  "charset_path": "configs/charsets/ar_historical_print_v1.json",
+  "normalization_policy_id": "ar_historical_norm_v1",
+  "transcription_policy_id": "ar_historical_diplomatic_v1",
+  "augmentation_policy_id": "rtl_arabic_script_historical_print_v1",
+  "default_page_layout_config": "configs/layout/arabic_ottoman_rtl_conservative.json",
+  "default_preprocessing_recipe": "no_preprocessing",
+  "candidate_line_preprocessing_recipes": [
+    "no_preprocessing",
+    "ar_historical_line_grayscale_contrast",
+    "ar_historical_line_bleed_adaptive_binarize"
+  ],
+  "model_template_path": "configs/models/crnn_base_v1.json",
+  "training_config_path": "configs/training/ar_historical_print_baseline_v1.json",
+  "required_document_metadata_fields": [
+    "printing_period",
+    "printing_region",
+    "typeface_or_print_style",
+    "print_technology",
+    "source_edition",
+    "scan_quality",
+    "damage_level",
+    "language_verification_note",
+    "editorial_transcription_policy_id"
+  ],
+  "allowed_training_streams": [
+    "primary",
+    "footnote"
+  ],
+  "exclude_special_token_lines_from_ctc": true,
+  "policy_notes": [
+    "Diplomatic transcription (ar_historical_diplomatic_v1): preserve historical spellings, archaic/Maghrebi letters (ٮ ٯ ڢ ڧ), rubric stars (٭), superscript alef (ٰ), tatweel (ـ), visible harakat, and unexpanded abbreviations (اهـ, الخ) verbatim in text_raw.",
+    "Record explicit uncertainty/damage with SPECIAL_TOKENS_V1 ([[ILLEGIBLE]], [[UNCERTAIN:<candidate>]], [[LACUNA]], [[STRIKE:<text>]], [[SYMBOL]]) in ground truth and exclude unresolved special-token lines from CTC target training splits.",
+    "Never infer language_code=='ar' solely from Arabic script; verify Arabic vs. Ottoman Turkish (ota), Persian (fa), or Urdu (ur) from recorded source/document metadata.",
+    "Separate printed main text (stream='primary'/'footnote') from marginalia (stream='marginalia') and handwritten annotations (HTR profiles).",
+    "Preserve input image orientation unchanged; apply RTL feature-sequence reversal inside CRNN without mirroring images.",
+    "Keep text_raw, NFC normalized text (ar_historical_norm_v1), diacritic-stripped text_search, and opt-in historical archaic-folded search text strictly in separate fields."
+  ]
+}

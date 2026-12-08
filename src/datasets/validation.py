@@ -75,6 +75,7 @@ class DatasetValidationReport:
     arabic_char_group_counts: dict[str, dict[str, int]] = field(default_factory=dict)
     diacritics_distribution: dict[str, Any] = field(default_factory=dict)
     unicode_combining_audit: dict[str, Any] = field(default_factory=dict)
+    historical_metadata_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize validation report to a JSON-compatible dictionary."""
@@ -109,6 +110,7 @@ class DatasetValidationReport:
             "arabic_char_group_counts": self.arabic_char_group_counts,
             "diacritics_distribution": self.diacritics_distribution,
             "unicode_combining_audit": self.unicode_combining_audit,
+            "historical_metadata_summary": self.historical_metadata_summary,
             "geometry_summary": self.geometry_summary,
             "excluded_records_count": self.excluded_records_count,
             "warnings": list(self.warnings),
@@ -147,6 +149,7 @@ def validate_split_manifest_for_training(
     require_document_split: bool = True,
     verify_sha256: bool = True,
     registry: ProfileRegistry | None = None,
+    document_metadata_path: str | Path | None = None,
 ) -> tuple[DatasetValidationReport, dict[str, tuple[ResolvedLineRecord, ...]]]:
     """Validate a P04 split manifest against profile, license, charset, image, and CTC constraints."""
     from src.model.backbone import HORIZONTAL_DOWNSAMPLE_FACTOR
@@ -387,6 +390,8 @@ def validate_split_manifest_for_training(
         from src.unicode_text.arabic_unicode import (
             ARABIC_HAMZA_ALEF_CHARS,
             ARABIC_HARAKAT_MARKS,
+            ARABIC_HISTORICAL_ARCHAIC_LETTERS,
+            ARABIC_HISTORICAL_RUBRIC_SYMBOLS,
             ARABIC_PUNCTUATION_CHARS,
             ARABIC_TATWEEL,
             EASTERN_ARABIC_DIGITS,
@@ -404,6 +409,12 @@ def validate_split_manifest_for_training(
             "western_digits": frozenset(WESTERN_DIGITS),
             "arabic_punctuation": ARABIC_PUNCTUATION_CHARS,
         }
+        if canonical_profile == "ar_historical_print":
+            arabic_groups["historical_archaic_and_maghrebi_letters"] = (
+                ARABIC_HISTORICAL_ARCHAIC_LETTERS
+            )
+            arabic_groups["superscript_alef"] = frozenset({"\u0670"})
+            arabic_groups["historical_rubric_star"] = ARABIC_HISTORICAL_RUBRIC_SYMBOLS
         for grp_name, grp_chars in arabic_groups.items():
             tr_c = sum(char_counts_by_split["train"].get(c, 0) for c in grp_chars)
             va_c = sum(char_counts_by_split["val"].get(c, 0) for c in grp_chars)
@@ -501,6 +512,19 @@ def validate_split_manifest_for_training(
             "sample_issue_line_ids": issue_line_ids,
         }
 
+    historical_summary: dict[str, Any] = {}
+    if canonical_profile == "ar_historical_print" and document_metadata_path is not None:
+        from src.datasets.historical_audit import (
+            load_and_validate_historical_document_metadata,
+            summarize_historical_metadata,
+        )
+
+        hist_records = load_and_validate_historical_document_metadata(
+            document_metadata_path,
+            manifest_document_ids=all_docs,
+        )
+        historical_summary = summarize_historical_metadata(hist_records)
+
     geometry_summary = {
         "orig_height_min": min(all_orig_heights) if all_orig_heights else 0,
         "orig_height_max": max(all_orig_heights) if all_orig_heights else 0,
@@ -544,6 +568,7 @@ def validate_split_manifest_for_training(
         arabic_char_group_counts=arabic_group_counts,
         diacritics_distribution=diacritics_dist,
         unicode_combining_audit=combining_audit,
+        historical_metadata_summary=historical_summary,
     )
     return report, resolved_splits
 
@@ -641,6 +666,22 @@ def render_dataset_validation_markdown(report: DatasetValidationReport) -> str:
             lines.append(
                 f"| `{ch}` | `U+{ord(ch):04X}` | {cnts['train']} | {cnts['val']} | {cnts['test']} | {cnts['total']} |"
             )
+
+    if report.historical_metadata_summary:
+        hm = report.historical_metadata_summary
+        lines.extend(
+            [
+                "",
+                "### Historical Print Provenance & Typography Coverage",
+                f"- **Validated Historical Documents:** {hm.get('document_count', 0)}",
+                f"- **Printing Periods:** `{hm.get('by_printing_period', {})}`",
+                f"- **Printing Regions:** `{hm.get('by_printing_region', {})}`",
+                f"- **Typefaces / Print Styles:** `{hm.get('by_typeface_or_print_style', {})}`",
+                f"- **Print Technologies:** `{hm.get('by_print_technology', {})}`",
+                f"- **Damage Levels:** `{hm.get('by_damage_level', {})}`",
+                f"- **Policy Approval Statuses:** `{hm.get('by_policy_approval_status', {})}`",
+            ]
+        )
 
     geom = report.geometry_summary
     lines.extend(

@@ -60,7 +60,7 @@ _TURKISH_FOCUS_CHARS: frozenset[str] = frozenset(
 )
 
 _ARABIC_DOT_CONFUSION_GROUPS: tuple[tuple[frozenset[str], str], ...] = (
-    (frozenset("بتثني"), "tooth_dot_confusion"),
+    (frozenset("بتثنيٮ"), "tooth_dot_confusion"),
     (frozenset("جحخ"), "hah_group_dot_confusion"),
     (frozenset("دذ"), "dal_thal_dot_confusion"),
     (frozenset("رز"), "ra_zay_dot_confusion"),
@@ -68,7 +68,7 @@ _ARABIC_DOT_CONFUSION_GROUPS: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset("صض"), "sad_dad_dot_confusion"),
     (frozenset("طظ"), "tah_zah_dot_confusion"),
     (frozenset("عغ"), "ayn_ghayn_dot_confusion"),
-    (frozenset("فق"), "fa_qaf_dot_confusion"),
+    (frozenset("فقٯڢڧ"), "fa_qaf_dot_confusion"),
     (frozenset("ةه"), "ta_marbuta_vs_ha_dot_confusion"),
     (frozenset("ىي"), "alif_maqsura_vs_ya_dot_confusion"),
 )
@@ -93,7 +93,7 @@ _ARABIC_SHAPE_CONFUSION_PAIRS: dict[tuple[str, str], str] = {
 }
 
 _ARABIC_FOCUS_CHARS: frozenset[str] = frozenset(
-    "ءآأؤإئاةىًٌٍَُِّْٰٕٓٔـ"
+    "ءآأؤإئاةىٮٯڢڧًٌٍَُِّْٰٕٓٔـ٭"
 )
 
 
@@ -553,6 +553,9 @@ def build_error_analysis_report(
     is_arabic = normalization_policy_id.startswith("ar_") or normalization_policy_id.startswith("ottoman_") or any(
         s.profile_id.startswith("ar_") or s.profile_id.startswith("ottoman_") for s in samples
     )
+    is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
+        s.profile_id == "ar_historical_print" for s in samples
+    )
     core_eval = evaluate_line_predictions(samples, normalization_policy_id=normalization_policy_id)
     char_analysis = _collect_character_analysis(samples)
     word_analysis = _collect_word_analysis(samples)
@@ -567,6 +570,20 @@ def build_error_analysis_report(
     by_font_style = _group_metrics_raw(samples, lambda s: s.font_style)
     by_line_length = _group_metrics_raw(
         samples, lambda s: _line_length_bucket(len(s.ref_text_raw))
+    )
+    by_printing_period = (
+        _group_metrics_raw(samples, lambda s: s.printing_period) if is_historical_arabic else {}
+    )
+    by_printing_region = (
+        _group_metrics_raw(samples, lambda s: s.printing_region) if is_historical_arabic else {}
+    )
+    by_damage_level = (
+        _group_metrics_raw(samples, lambda s: s.damage_level) if is_historical_arabic else {}
+    )
+    by_diacritic_density = (
+        _group_metrics_raw(samples, lambda s: s.diacritic_density_bucket)
+        if is_historical_arabic
+        else {}
     )
 
     overall_raw = core_eval["overall"]["raw"]
@@ -636,10 +653,11 @@ def build_error_analysis_report(
         search_cer = float(core_eval["overall"]["search_diacritic_insensitive"]["micro_cer"])
         assert arabic_analysis is not None
         mv = arabic_analysis["model_vs_annotation_inconsistency"]
+        charset_name = "ar_historical_print_v1" if is_historical_arabic else "ar_modern_print_v1"
         root_causes["charset_problems"] = {
             "oov_failures": 0,
             "assessment": (
-                "All manifest references validated 100% against ar_modern_print_v1 without unknown characters; "
+                f"All manifest references validated 100% against {charset_name} without unknown characters; "
                 f"raw diacritic-sensitive vs diacritic-insensitive search micro_cer gap={max(0.0, raw_cer - search_cer):.4f}; "
                 f"non_nfc_reference_lines={mv['non_nfc_reference_lines']}, "
                 f"combining_order_or_space_only_mismatches={mv['combining_order_or_space_only_mismatches']}."
@@ -664,16 +682,24 @@ def build_error_analysis_report(
         ),
     }
 
+    grouped_metrics: dict[str, Any] = {
+        "by_scan_quality": by_scan_quality,
+        "by_measured_contrast": by_contrast_bucket,
+        "by_font_style": by_font_style,
+        "by_line_length": by_line_length,
+        "by_preprocessing_recipe": preprocessing_comparison or {},
+    }
+    if is_historical_arabic:
+        grouped_metrics["by_printing_period"] = by_printing_period
+        grouped_metrics["by_printing_region"] = by_printing_region
+        grouped_metrics["by_damage_level"] = by_damage_level
+        grouped_metrics["by_diacritic_density"] = by_diacritic_density
+
     report: dict[str, Any] = {
         "split_name": split_name,
+        "is_historical_arabic": is_historical_arabic,
         "evaluation": core_eval,
-        "grouped_raw_metrics": {
-            "by_scan_quality": by_scan_quality,
-            "by_measured_contrast": by_contrast_bucket,
-            "by_font_style": by_font_style,
-            "by_line_length": by_line_length,
-            "by_preprocessing_recipe": preprocessing_comparison or {},
-        },
+        "grouped_raw_metrics": grouped_metrics,
         "character_errors": char_analysis,
         "word_errors": word_analysis,
         "examples": examples,
@@ -684,6 +710,10 @@ def build_error_analysis_report(
         report["arabic_error_analysis"] = arabic_analysis
     else:
         report["diagnostic_case_insensitive"] = case_diag
+    if is_historical_arabic:
+        from src.evaluation.historical_comparison import build_historical_error_gallery
+
+        report["historical_error_gallery"] = build_historical_error_gallery(samples)
     return report
 
 
@@ -707,7 +737,13 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     overall = ev["overall"]
     ar = report.get("arabic_error_analysis")
     is_arabic = ar is not None
-    phase_label = "Phase P07 Arabic" if is_arabic else "Phase P06"
+    is_historical_arabic = bool(report.get("is_historical_arabic"))
+    if is_historical_arabic:
+        phase_label = "Phase P08 Historical Arabic"
+    elif is_arabic:
+        phase_label = "Phase P07 Arabic"
+    else:
+        phase_label = "Phase P06"
 
     lines: list[str] = [
         f"# MIRAS OCR {phase_label} Evaluation & Error Analysis Report (`{report['split_name']}` split)",
@@ -726,16 +762,17 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "## 2. Overall Results (Raw vs. Normalized Reported Separately)", ""])
     if is_arabic:
         diag_tok = ev["arabic_tokenization_diagnostics"]
-        lines.extend(
-            _md_metrics_table(
-                [
-                    ("overall_raw_diacritic_sensitive", overall["raw"]),
-                    ("overall_normalized_nfc", overall["normalized"]),
-                    ("search_diacritic_insensitive", overall["search_diacritic_insensitive"]),
-                    ("search_alef_and_diacritic_insensitive", diag_tok["alef_and_diacritic_insensitive_search"]),
-                ]
+        overall_rows = [
+            ("overall_raw_diacritic_sensitive", overall["raw"]),
+            ("overall_normalized_nfc", overall["normalized"]),
+            ("search_diacritic_insensitive", overall["search_diacritic_insensitive"]),
+            ("search_alef_and_diacritic_insensitive", diag_tok["alef_and_diacritic_insensitive_search"]),
+        ]
+        if "search_historical_archaic_folded" in diag_tok:
+            overall_rows.append(
+                ("search_historical_archaic_folded", diag_tok["search_historical_archaic_folded"])
             )
-        )
+        lines.extend(_md_metrics_table(overall_rows))
         pdw = diag_tok["punctuation_detached_wer"]
         lines.extend(
             [
@@ -779,6 +816,26 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
             lines.extend(_md_metrics_table(rows))
         else:
             lines.append("_No samples in this grouping._")
+
+    if is_historical_arabic:
+        for title, key in (
+            ("7A. Error Breakdown by Printing Period", "by_printing_period"),
+            ("7B. Error Breakdown by Printing Region", "by_printing_region"),
+            ("7C. Error Breakdown by Damage Level", "by_damage_level"),
+            ("7D. Error Breakdown by Diacritic Density", "by_diacritic_density"),
+        ):
+            lines.extend(["", f"## {title}", ""])
+            rows = list(grouped.get(key, {}).items())
+            if rows:
+                lines.extend(_md_metrics_table(rows))
+            else:
+                lines.append("_No samples in this grouping._")
+
+        gallery = report.get("historical_error_gallery")
+        if gallery:
+            lines.extend(["", "## 7E. Policy-Consulted Historical Error Gallery Summary", ""])
+            for cat, cnt in gallery.get("category_counts", {}).items():
+                lines.append(f"- `{cat}`: {cnt}")
 
     if grouped.get("by_preprocessing_recipe"):
         lines.extend(["", "## 8. Preprocessing Profile Comparison (Raw Metrics)", ""])

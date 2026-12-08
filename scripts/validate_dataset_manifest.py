@@ -71,6 +71,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional directory to write dataset_validation_report.json and .md.",
     )
     parser.add_argument(
+        "--document-metadata",
+        type=Path,
+        default=None,
+        help="Optional historical document metadata JSON (p08_historical_document_metadata_v1).",
+    )
+    parser.add_argument(
         "--allow-page-split",
         action="store_true",
         help="Allow page_prototype_only split granularity instead of strict document_or_writer.",
@@ -93,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         charset=charset,
         model_config=mcfg,
         require_document_split=not args.allow_page_split,
+        document_metadata_path=args.document_metadata,
     )
     md = render_dataset_validation_markdown(report)
 

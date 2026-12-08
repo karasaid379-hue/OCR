@@ -28,8 +28,10 @@ from src.evaluation import (  # noqa: E402
     aggregate_line_metrics,
     build_error_analysis_report,
     build_evaluated_line_sample,
+    build_historical_error_gallery,
     compute_line_metrics,
     render_error_analysis_markdown,
+    render_historical_error_gallery_markdown,
 )
 from src.model import CRNNRecognizer, save_model_checkpoint  # noqa: E402
 from src.model.charset import CharacterSet  # noqa: E402
@@ -112,11 +114,16 @@ def _evaluate_split_with_recipe(
                         pred_text_raw=dec.text_raw,
                         normalization_policy_id=recognizer.profile_spec.normalization_policy_id,
                         confidence=dec.mean_confidence,
-                        font_style=str(dmeta.get("font_style", "unspecified")),
+                        font_style=str(
+                            dmeta.get("typeface_or_print_style", dmeta.get("font_style", "unspecified"))
+                        ),
                         scan_quality=str(dmeta.get("scan_quality", "unspecified")),
                         preprocessing_recipe=recipe_name,
                         measured_contrast_range=contrast,
                         diacritics_status=str(entry.get("diacritics_status", "not_applicable")),
+                        printing_period=str(dmeta.get("printing_period", "unspecified")),
+                        printing_region=str(dmeta.get("printing_region", "unspecified")),
+                        damage_level=str(dmeta.get("damage_level", "unspecified")),
                     )
                 )
     return samples
@@ -303,6 +310,28 @@ def evaluate_checkpoint_on_manifest(
                 ),
                 encoding="utf-8",
             )
+            if recognizer.config.profile_id == "ar_historical_print":
+                crop_rel_map = {
+                    (
+                        str(item["document_id"]),
+                        str(item["page_id"]),
+                        str(item["line_id"]),
+                    ): str(item["crop_rel_path"])
+                    for item in preview_records
+                    if item.get("crop_rel_path")
+                }
+                gallery = build_historical_error_gallery(
+                    primary_samples, crop_paths_by_line=crop_rel_map
+                )
+                report["historical_error_gallery"] = gallery
+                eval_json.write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "human_reviewed_error_gallery.md").write_text(
+                    render_historical_error_gallery_markdown(gallery, split_name=split_name),
+                    encoding="utf-8",
+                )
 
     return report
 

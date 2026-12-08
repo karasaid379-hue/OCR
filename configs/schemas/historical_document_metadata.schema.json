@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p08_historical_document_metadata_v1.schema.json",
+  "title": "MIRAS OCR Historical Arabic Print Document Metadata (p08_historical_document_metadata_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "experiment_kind",
+    "warning",
+    "documents"
+  ],
+  "properties": {
+    "schema_version": { "const": "p08_historical_document_metadata_v1" },
+    "profile_id": { "const": "ar_historical_print" },
+    "experiment_kind": { "type": "string", "minLength": 1 },
+    "warning": { "type": "string" },
+    "documents": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/historical_doc_record" }
+    }
+  },
+  "$defs": {
+    "historical_doc_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "source_id",
+        "profile_id",
+        "language_code",
+        "script_code",
+        "language_verification_note",
+        "printing_period",
+        "printing_region",
+        "typeface_or_print_style",
+        "font_style",
+        "print_technology",
+        "source_edition",
+        "scan_quality",
+        "damage_level",
+        "diacritics_regime",
+        "editorial_transcription_policy_id",
+        "policy_approval_status",
+        "has_marginalia_or_handwritten_notes",
+        "marginalia_separation_policy"
+      ],
+      "properties": {
+        "document_id": { "type": "string", "minLength": 1 },
+        "source_id": { "type": "string", "minLength": 1 },
+        "profile_id": { "const": "ar_historical_print" },
+        "language_code": { "const": "ar" },
+        "script_code": { "const": "Arab" },
+        "language_verification_note": { "type": "string", "minLength": 1 },
+        "printing_period": { "type": "string", "minLength": 1 },
+        "printing_region": { "type": "string", "minLength": 1 },
+        "typeface_or_print_style": { "type": "string", "minLength": 1 },
+        "font_style": { "type": "string", "minLength": 1 },
+        "print_technology": {
+          "enum": ["movable_type", "lithograph", "mixed_historical", "unknown"]
+        },
+        "source_edition": { "type": "string", "minLength": 1 },
+        "scan_quality": { "type": "string", "minLength": 1 },
+        "damage_level": { "enum": ["low", "moderate", "severe"] },
+        "diacritics_regime": { "enum": ["present", "partial", "absent"] },
+        "editorial_transcription_policy_id": { "const": "ar_historical_diplomatic_v1" },
+        "policy_approval_status": {
+          "enum": [
+            "approved_by_domain_reviewer",
+            "approved_synthetic_default_pending_real_corpus_review"
+          ]
+        },
+        "has_marginalia_or_handwritten_notes": { "type": "boolean" },
+        "marginalia_separation_policy": { "type": "string", "minLength": 1 },
+        "font_file": { "type": ["string", "null"] },
+        "split": { "enum": ["train", "val", "test", "excluded", null] },
+        "experiment_kind": { "type": "string" }
+      }
+    }
+  }
+}

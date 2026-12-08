@@ -44,6 +44,8 @@ class SplitConfig:
     require_second_review: bool = True
     allow_non_commercial_research: bool = True
     allow_private_controlled: bool = False
+    allowed_streams: tuple[str, ...] | None = None
+    exclude_special_token_lines: bool = False
 
     def __post_init__(self) -> None:
         if not self.dataset_version or not self.dataset_version.strip():
@@ -62,6 +64,14 @@ class SplitConfig:
             raise ValueError(f"Invalid split_granularity: {self.split_granularity!r}.")
         if self.near_duplicate_hamming_threshold < 0 or self.near_duplicate_hamming_threshold > 64:
             raise ValueError("near_duplicate_hamming_threshold must be in [0, 64].")
+        if self.allowed_streams is not None:
+            valid_streams = {"primary", "footnote", "marginalia", "non_text"}
+            cleaned = tuple(str(s) for s in self.allowed_streams)
+            if not cleaned or any(s not in valid_streams for s in cleaned):
+                raise ValueError(
+                    f"allowed_streams must be a non-empty subset of {sorted(valid_streams)}; got {self.allowed_streams!r}."
+                )
+            object.__setattr__(self, "allowed_streams", cleaned)
 
 
 class _UnionFind:
@@ -262,6 +272,12 @@ def build_leakage_safe_split_manifest(
             line_reasons: list[str] = []
             if ln.annotation_type != AnnotationType.TEXT_LINE:
                 line_reasons.append(f"non_trainable_annotation_type:{ln.annotation_type.value}")
+            if config.allowed_streams is not None and ln.stream.value not in config.allowed_streams:
+                line_reasons.append(f"excluded_stream:{ln.stream.value}")
+            if config.exclude_special_token_lines and (
+                "[[" in ln.text_raw or "]]" in ln.text_raw or bool(ln.special_tokens_used)
+            ):
+                line_reasons.append("unresolved_special_token_for_ctc")
             if ln.review_status == ReviewStatus.REJECTED:
                 line_reasons.append("review_status_rejected")
             elif config.require_second_review and ln.review_status not in (
