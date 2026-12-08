@@ -1,0 +1,65 @@
+{
+  "schema_version": "p10_profile_config_v1",
+  "profile_id": "ottoman_handwritten",
+  "language_code": "ota",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "recognition_task": "HTR",
+  "text_modality": "handwritten",
+  "requires_handwriting_style": true,
+  "allowed_handwriting_styles": [
+    "ottoman_rika",
+    "ottoman_nesih",
+    "ottoman_talik",
+    "ottoman_divani",
+    "ottoman_siyakat",
+    "unverified_ottoman_style"
+  ],
+  "target_style_scope_status": "pending_paleographic_reviewer_decision",
+  "candidate_target_style": "ottoman_rika",
+  "charset_policy_id": "ottoman_arabic_htr_v1",
+  "charset_path": "configs/charsets/ottoman_arabic_htr_v1.json",
+  "normalization_policy_id": "ottoman_norm_v1",
+  "transcription_policy_id": "ottoman_htr_diplomatic_v1",
+  "augmentation_policy_id": "rtl_arabic_script_handwritten_v1",
+  "candidate_augmentation_policies": [
+    "rtl_arabic_script_handwritten_v1",
+    "rtl_arabic_script_handwritten_v2"
+  ],
+  "default_page_layout_config": "configs/layout/arabic_ottoman_rtl_conservative.json",
+  "default_preprocessing_recipe": "no_preprocessing",
+  "candidate_line_preprocessing_recipes": [
+    "no_preprocessing",
+    "ottoman_print_line_grayscale_contrast",
+    "ottoman_print_line_adaptive_binarize"
+  ],
+  "model_template_path": "configs/models/crnn_base_v1.json",
+  "training_config_path": "configs/training/ottoman_htr_baseline_v1.json",
+  "required_document_metadata_fields": [
+    "writer_id",
+    "writer_identity_confidence",
+    "period",
+    "region",
+    "document_type",
+    "pen_ink",
+    "writing_quality",
+    "known_style",
+    "style_verified",
+    "contains_personal_data",
+    "access_control_policy",
+    "transcription_policy_id"
+  ],
+  "allowed_training_streams": [
+    "primary"
+  ],
+  "exclude_special_token_lines_from_ctc": true,
+  "policy_notes": [
+    "Single-style scope only: real HTR training requires an approved paleographic reviewer style_scope_decision targeting one sufficiently represented style (candidate: ottoman_rika); never claim general Ottoman HTR across Divani, Siyakat, Ta'lik, or Nesih from a narrow sample.",
+    "Paleographic separation: Ottoman Rik'a ('ottoman_rika') and Arabic Ruq'ah ('ar_ruqah') are NOT assumed identical; terminology and reviewer decisions must be recorded explicitly.",
+    "Keep unknown metadata as 'unknown' and unverified style as 'unverified_ottoman_style' with style_verified=false; never guess missing provenance.",
+    "Diplomatic transcription (ottoman_htr_diplomatic_v1): preserve historical spelling, abbreviations (never silently expand), diacritics, punctuation, insertions ([[INSERTION:<text>]]), deletions ([[STRIKE:<text>]]), and uncertain/illegible spans verbatim in text_raw; never modernize to Republican Turkish or output Latin transliteration.",
+    "Writer-disjoint splitting is the default ('writer_disjoint'); when fewer than 3 writers exist, opt-in fallback must be explicitly labeled 'writer_seen_document_disjoint' (WRITER-SEEN) and must not imply writer-independent accuracy.",
+    "Privacy & ethics: use pseudonymous writer_id values (^writer_[a-z0-9_]+$ or 'unknown'), exclude restricted manuscripts, and redact text/images for non-public_open sources in logs and reports.",
+    "Analysis-only conditioning policy: writer_id, handwriting_style, and document_type are strictly stratification/analysis metadata in P10; do not add complex writer/style conditioning into the CRNN without separate evidence and approval."
+  ]
+}

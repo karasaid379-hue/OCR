@@ -1,0 +1,15 @@
+{
+  "schema_version": "p05_crnn_model_config_v1",
+  "model_version": "crnn_htr_h96_v1.0.0",
+  "architecture_name": "crnn_bilstm_ctc",
+  "in_channels": 1,
+  "input_height": 96,
+  "min_image_width": 16,
+  "max_image_width": 3072,
+  "cnn_channels": [64, 128, 256, 512],
+  "lstm_hidden_size": 256,
+  "lstm_layers": 2,
+  "lstm_dropout": 0.1,
+  "blank_index": 0,
+  "init_seed": 42
+}

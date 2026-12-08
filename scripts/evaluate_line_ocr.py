@@ -29,10 +29,15 @@ from src.evaluation import (  # noqa: E402
     build_error_analysis_report,
     build_evaluated_line_sample,
     build_historical_error_gallery,
+    build_htr_ambiguity_gallery,
+    build_htr_stratified_report,
     build_ottoman_error_gallery,
     compute_line_metrics,
+    redact_non_public_line_dict,
     render_error_analysis_markdown,
     render_historical_error_gallery_markdown,
+    render_htr_ambiguity_gallery_markdown,
+    render_htr_stratified_markdown,
     render_ottoman_error_gallery_markdown,
 )
 from src.model import CRNNRecognizer, save_model_checkpoint  # noqa: E402
@@ -70,7 +75,8 @@ def _evaluate_split_with_recipe(
     records: tuple[ResolvedLineRecord, ...],
     split_name: str,
     recipe_name: str,
-    doc_metadata: dict[str, dict[str, str]],
+    doc_metadata: dict[str, dict[str, object]],
+    htr_line_metadata: dict[str, dict[str, object]] | None = None,
     batch_size: int = 16,
 ) -> list[EvaluatedLineSample]:
     prep = load_preprocessing_recipe(recipe_name)
@@ -102,6 +108,9 @@ def _evaluate_split_with_recipe(
                 rec_idx += 1
                 entry = rec.entry
                 dmeta = doc_metadata.get(entry["document_id"], {})
+                lmeta = (
+                    (htr_line_metadata or {}).get(f"{entry['page_id']}::{entry['line_id']}", {})
+                )
                 contrast = _measure_contrast_range(
                     batch.images[b_i], int(batch.image_widths[b_i].item())
                 )
@@ -117,18 +126,30 @@ def _evaluate_split_with_recipe(
                         normalization_policy_id=recognizer.profile_spec.normalization_policy_id,
                         confidence=dec.mean_confidence,
                         font_style=str(
-                            dmeta.get("typeface_or_print_style", dmeta.get("font_style", "unspecified"))
+                            dmeta.get("typeface_or_print_style", dmeta.get("font_style", entry.get("handwriting_style") or "unspecified"))
                         ),
-                        scan_quality=str(dmeta.get("scan_quality", "unspecified")),
+                        scan_quality=str(dmeta.get("scan_quality", dmeta.get("writing_quality", "unspecified"))),
                         preprocessing_recipe=recipe_name,
                         measured_contrast_range=contrast,
                         diacritics_status=str(entry.get("diacritics_status", "not_applicable")),
-                        printing_period=str(dmeta.get("printing_period", "unspecified")),
-                        printing_region=str(dmeta.get("printing_region", "unspecified")),
+                        printing_period=str(dmeta.get("printing_period", dmeta.get("period", "unspecified"))),
+                        printing_region=str(dmeta.get("printing_region", dmeta.get("region", "unspecified"))),
                         damage_level=str(dmeta.get("damage_level", "unspecified")),
                         orthographic_pointing_regime=str(
                             dmeta.get("orthographic_pointing_regime", "unspecified")
                         ),
+                        writer_id=str(entry.get("writer_id") or dmeta.get("writer_id") or "unspecified"),
+                        handwriting_style=str(
+                            entry.get("handwriting_style") or dmeta.get("known_style") or "unspecified"
+                        ),
+                        document_type=str(dmeta.get("document_type", "unspecified")),
+                        legibility=str(lmeta.get("legibility", "unspecified")),
+                        transcription_confidence=str(lmeta.get("transcription_confidence", "unspecified")),
+                        reviewer_ambiguity_flag=bool(lmeta.get("reviewer_ambiguity_flag", False)),
+                        contains_abbreviation=bool(lmeta.get("contains_abbreviation", False)),
+                        contains_insertion=bool(lmeta.get("contains_insertion", False)),
+                        contains_deletion=bool(lmeta.get("contains_deletion", False)),
+                        access_control_policy=str(dmeta.get("access_control_policy", "public_open")),
                     )
                 )
     return samples
@@ -203,6 +224,8 @@ def evaluate_checkpoint_on_manifest(
     device: torch.device,
     output_dir: Path | None,
     allow_page_split: bool = False,
+    htr_line_metadata_path: Path | None = None,
+    writer_split_audit_path: Path | None = None,
 ) -> dict[str, object]:
     """Run full CER/WER evaluation, recipe ablation, and error analysis on a manifest split."""
     recognizer = LineRecognizer.from_checkpoint(
@@ -220,10 +243,22 @@ def evaluate_checkpoint_on_manifest(
         require_document_split=not allow_page_split,
     )
 
-    doc_metadata: dict[str, dict[str, str]] = {}
+    doc_metadata: dict[str, dict[str, object]] = {}
+    experiment_kind: str | None = None
     if document_metadata_path is not None and document_metadata_path.exists():
         raw_meta = json.loads(document_metadata_path.read_text(encoding="utf-8"))
         doc_metadata = dict(raw_meta.get("documents", raw_meta))
+        if isinstance(raw_meta.get("experiment_kind"), str):
+            experiment_kind = raw_meta["experiment_kind"]
+
+    htr_line_metadata: dict[str, dict[str, object]] = {}
+    if htr_line_metadata_path is not None and htr_line_metadata_path.exists():
+        raw_line_meta = json.loads(htr_line_metadata_path.read_text(encoding="utf-8"))
+        htr_line_metadata = dict(raw_line_meta.get("lines", raw_line_meta))
+
+    writer_split_audit: dict[str, object] | None = None
+    if writer_split_audit_path is not None and writer_split_audit_path.exists():
+        writer_split_audit = json.loads(writer_split_audit_path.read_text(encoding="utf-8"))
 
     target_records = splits[split_name]
     primary_samples = _evaluate_split_with_recipe(
@@ -232,6 +267,7 @@ def evaluate_checkpoint_on_manifest(
         split_name=split_name,
         recipe_name=primary_recipe,
         doc_metadata=doc_metadata,
+        htr_line_metadata=htr_line_metadata,
     )
 
     recipes_to_compare = list(dict.fromkeys([primary_recipe, *compare_recipes]))
@@ -246,6 +282,7 @@ def evaluate_checkpoint_on_manifest(
                 split_name=split_name,
                 recipe_name=recipe,
                 doc_metadata=doc_metadata,
+                htr_line_metadata=htr_line_metadata,
             )
         recipe_comparison[recipe] = {
             "raw": aggregate_line_metrics(s.raw_metrics for s in r_samples).to_dict(),
@@ -271,6 +308,8 @@ def evaluate_checkpoint_on_manifest(
         dataset_summary=val_report.split_stats,
         train_char_counts=dict(train_char_counts),
         normalization_policy_id=recognizer.profile_spec.normalization_policy_id,
+        writer_split_audit=writer_split_audit,
+        experiment_kind=experiment_kind,
     )
     report["provenance"] = {
         "checkpoint_path": str(checkpoint_path.resolve()),
@@ -283,7 +322,9 @@ def evaluate_checkpoint_on_manifest(
         "primary_preprocessing_recipe": primary_recipe,
         "pretrained_ocr_weights_used": False,
     }
-    report["per_line_predictions"] = [s.to_dict() for s in primary_samples]
+    report["per_line_predictions"] = [redact_non_public_line_dict(s.to_dict()) for s in primary_samples]
+
+    has_non_public = any(s.access_control_policy != "public_open" for s in primary_samples)
 
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -297,7 +338,7 @@ def evaluate_checkpoint_on_manifest(
             preview_records: list[dict[str, object]] = []
             for sample, rec in zip(primary_samples, target_records):
                 item = sample.to_dict()
-                if rec.resolved_image_path.exists():
+                if rec.resolved_image_path.exists() and sample.access_control_policy == "public_open":
                     try:
                         import os
 
@@ -306,15 +347,24 @@ def evaluate_checkpoint_on_manifest(
                         ).replace("\\", "/")
                     except ValueError:
                         pass
-                preview_records.append(item)
+                preview_records.append(redact_non_public_line_dict(item))
             html_path = output_dir / "rtl_predictions_preview.html"
-            html_path.write_text(
-                render_rtl_html_preview(
-                    preview_records,
-                    title=f"MIRAS OCR RTL Evaluation Preview ({recognizer.config.profile_id}, {split_name})",
-                ),
-                encoding="utf-8",
-            )
+            if has_non_public:
+                html_path.write_text(
+                    "<!doctype html><html><meta charset='utf-8'><body>"
+                    "<h2>MIRAS OCR RTL Preview Redacted</h2>"
+                    "<p>Non-public_open manuscript lines and crop images are redacted for privacy.</p>"
+                    "</body></html>\n",
+                    encoding="utf-8",
+                )
+            else:
+                html_path.write_text(
+                    render_rtl_html_preview(
+                        preview_records,
+                        title=f"MIRAS OCR RTL Evaluation Preview ({recognizer.config.profile_id}, {split_name})",
+                    ),
+                    encoding="utf-8",
+                )
             if recognizer.config.profile_id == "ar_historical_print":
                 crop_rel_map = {
                     (
@@ -357,6 +407,45 @@ def evaluate_checkpoint_on_manifest(
                 )
                 (output_dir / "human_reviewed_ottoman_error_gallery.md").write_text(
                     render_ottoman_error_gallery_markdown(gallery, split_name=split_name),
+                    encoding="utf-8",
+                )
+            elif recognizer.config.profile_id == "ottoman_handwritten":
+                crop_rel_map = {
+                    (
+                        str(item["document_id"]),
+                        str(item["page_id"]),
+                        str(item["line_id"]),
+                    ): str(item["crop_rel_path"])
+                    for item in preview_records
+                    if item.get("crop_rel_path") and item.get("crop_rel_path") != "[REDACTED_NON_PUBLIC_SOURCE]"
+                }
+                htr_strat = build_htr_stratified_report(
+                    primary_samples,
+                    writer_split_audit=writer_split_audit,
+                    experiment_kind=experiment_kind,
+                )
+                htr_gallery = build_htr_ambiguity_gallery(
+                    primary_samples,
+                    crop_paths_by_line=crop_rel_map,
+                    writer_split_audit=writer_split_audit,
+                    experiment_kind=experiment_kind,
+                )
+                report["htr_analysis"] = htr_strat
+                report["htr_ambiguity_gallery"] = htr_gallery
+                eval_json.write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "htr_analysis.json").write_text(
+                    json.dumps(htr_strat, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "htr_writer_stratified_report.md").write_text(
+                    render_htr_stratified_markdown(htr_strat, split_name=split_name),
+                    encoding="utf-8",
+                )
+                (output_dir / "htr_ambiguity_gallery.md").write_text(
+                    render_htr_ambiguity_gallery_markdown(htr_gallery, split_name=split_name),
                     encoding="utf-8",
                 )
 
@@ -405,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, help="Path to p04_dataset_split_manifest_v1 JSON.")
     parser.add_argument("--data-root", type=Path, default=None, help="Base directory for manifest relative paths.")
     parser.add_argument("--document-metadata", type=Path, default=None, help="Optional document metadata JSON.")
+    parser.add_argument("--htr-line-metadata", type=Path, default=None, help="Optional p10_ottoman_htr_line_metadata_v1 JSON.")
+    parser.add_argument("--writer-split-audit", type=Path, default=None, help="Optional p10_writer_split_audit_v1 JSON.")
     parser.add_argument("--split", choices=("val", "test"), default="test", help="Split to evaluate.")
     parser.add_argument("--preprocessing-recipe", type=str, default="no_preprocessing")
     parser.add_argument(
@@ -437,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
         device=device,
         output_dir=args.output_dir,
         allow_page_split=args.allow_page_split,
+        htr_line_metadata_path=args.htr_line_metadata,
+        writer_split_audit_path=args.writer_split_audit,
     )
     raw_m = report["evaluation"]["overall"]["raw"]  # type: ignore[index]
     norm_m = report["evaluation"]["overall"]["normalized"]  # type: ignore[index]

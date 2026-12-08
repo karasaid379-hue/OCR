@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p10_ottoman_htr_line_metadata_v1.schema.json",
+  "title": "MIRAS OCR Ottoman Turkish HTR Line Metadata Sidecar (p10_ottoman_htr_line_metadata_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "transcription_policy_id",
+    "lines"
+  ],
+  "properties": {
+    "schema_version": { "const": "p10_ottoman_htr_line_metadata_v1" },
+    "profile_id": { "const": "ottoman_handwritten" },
+    "transcription_policy_id": { "const": "ottoman_htr_diplomatic_v1" },
+    "lines": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/ottoman_htr_line_record" }
+    }
+  },
+  "$defs": {
+    "ottoman_htr_line_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "page_id",
+        "line_id",
+        "document_id",
+        "legibility",
+        "transcription_confidence",
+        "contains_abbreviation",
+        "contains_insertion",
+        "contains_deletion",
+        "ambiguity_notes",
+        "reviewer_ambiguity_flag"
+      ],
+      "properties": {
+        "page_id": { "type": "string", "minLength": 1 },
+        "line_id": { "type": "string", "minLength": 1 },
+        "document_id": { "type": "string", "minLength": 1 },
+        "legibility": { "enum": ["clear", "partly_legible", "difficult"] },
+        "transcription_confidence": { "enum": ["high", "medium", "low"] },
+        "contains_abbreviation": { "type": "boolean" },
+        "contains_insertion": { "type": "boolean" },
+        "contains_deletion": { "type": "boolean" },
+        "ambiguity_notes": { "type": "string" },
+        "reviewer_ambiguity_flag": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -77,6 +77,7 @@ class DatasetValidationReport:
     unicode_combining_audit: dict[str, Any] = field(default_factory=dict)
     historical_metadata_summary: dict[str, Any] = field(default_factory=dict)
     ottoman_metadata_summary: dict[str, Any] = field(default_factory=dict)
+    ottoman_htr_metadata_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize validation report to a JSON-compatible dictionary."""
@@ -113,6 +114,7 @@ class DatasetValidationReport:
             "unicode_combining_audit": self.unicode_combining_audit,
             "historical_metadata_summary": self.historical_metadata_summary,
             "ottoman_metadata_summary": self.ottoman_metadata_summary,
+            "ottoman_htr_metadata_summary": self.ottoman_htr_metadata_summary,
             "geometry_summary": self.geometry_summary,
             "excluded_records_count": self.excluded_records_count,
             "warnings": list(self.warnings),
@@ -183,11 +185,13 @@ def validate_split_manifest_for_training(
             "document-level partitioning ('document_or_writer')."
         )
 
+    enforce_writer_disjoint = payload.get("split_policy") != "document_dhash_cluster_writer_seen_v1"
     verify_no_split_leakage(
         payload["splits"],
         split_granularity=payload["split_granularity"],
         text_modality=prof_spec.text_modality,
         near_duplicate_hamming_threshold=int(payload["near_duplicate_hamming_threshold"]),
+        enforce_writer_disjoint=enforce_writer_disjoint,
     )
 
     active_charset = charset if charset is not None else CharacterSet.for_profile(canonical_profile, registry=prof_reg)
@@ -237,6 +241,7 @@ def validate_split_manifest_for_training(
         split_docs: set[str] = set()
         split_sources: set[str] = set()
         split_pages: set[str] = set()
+        split_writers: set[str] = set()
         total_words = 0
 
         for entry in entries:
@@ -340,6 +345,8 @@ def validate_split_manifest_for_training(
             split_docs.add(entry["document_id"])
             split_sources.add(entry["source_id"])
             split_pages.add(entry["page_id"])
+            if entry.get("writer_id"):
+                split_writers.add(str(entry["writer_id"]))
             all_docs.add(entry["document_id"])
             all_sources.add(entry["source_id"])
             char_counts_by_split[split_name].update(text_raw)
@@ -355,6 +362,7 @@ def validate_split_manifest_for_training(
             "pages": len(split_pages),
             "documents": len(split_docs),
             "sources": len(split_sources),
+            "writers": len(split_writers),
             "characters": sum(char_counts_by_split[split_name].values()),
             "words": total_words,
         }
@@ -429,6 +437,13 @@ def validate_split_manifest_for_training(
             arabic_groups["ottoman_he_and_izafet_family"] = OTTOMAN_HE_IZAFET_FAMILY
             arabic_groups["extended_arabic_indic_digits"] = frozenset(EXTENDED_ARABIC_INDIC_DIGITS)
             arabic_groups["ottoman_rubric_star"] = ARABIC_HISTORICAL_RUBRIC_SYMBOLS
+        elif canonical_profile == "ottoman_handwritten":
+            arabic_groups["ottoman_persian_specific_letters"] = OTTOMAN_PERSIAN_SPECIFIC_LETTERS
+            arabic_groups["ottoman_kef_family"] = OTTOMAN_KEF_FAMILY
+            arabic_groups["ottoman_ye_family"] = OTTOMAN_YE_FAMILY
+            arabic_groups["ottoman_he_and_izafet_family"] = OTTOMAN_HE_IZAFET_FAMILY
+            arabic_groups["htr_dotless_rasm_letters"] = frozenset("ٮٯں")
+            arabic_groups["extended_arabic_indic_digits"] = frozenset(EXTENDED_ARABIC_INDIC_DIGITS)
         for grp_name, grp_chars in arabic_groups.items():
             tr_c = sum(char_counts_by_split["train"].get(c, 0) for c in grp_chars)
             va_c = sum(char_counts_by_split["val"].get(c, 0) for c in grp_chars)
@@ -552,6 +567,19 @@ def validate_split_manifest_for_training(
         )
         ottoman_summary = summarize_ottoman_metadata(ota_records)
 
+    ottoman_htr_summary: dict[str, Any] = {}
+    if canonical_profile == "ottoman_handwritten" and document_metadata_path is not None:
+        from src.datasets.ottoman_htr_audit import (
+            load_and_validate_ottoman_htr_document_metadata,
+            summarize_ottoman_htr_metadata,
+        )
+
+        htr_bundle = load_and_validate_ottoman_htr_document_metadata(
+            document_metadata_path,
+            manifest_document_ids=all_docs,
+        )
+        ottoman_htr_summary = summarize_ottoman_htr_metadata(htr_bundle)
+
     geometry_summary = {
         "orig_height_min": min(all_orig_heights) if all_orig_heights else 0,
         "orig_height_max": max(all_orig_heights) if all_orig_heights else 0,
@@ -597,6 +625,7 @@ def validate_split_manifest_for_training(
         unicode_combining_audit=combining_audit,
         historical_metadata_summary=historical_summary,
         ottoman_metadata_summary=ottoman_summary,
+        ottoman_htr_metadata_summary=ottoman_htr_summary,
     )
     return report, resolved_splits
 
@@ -726,6 +755,25 @@ def render_dataset_validation_markdown(report: DatasetValidationReport) -> str:
                 f"- **Orthographic Pointing Regimes:** `{om.get('by_orthographic_pointing_regime', {})}`",
                 f"- **Damage Levels:** `{om.get('by_damage_level', {})}`",
                 f"- **Policy Approval Statuses:** `{om.get('by_policy_approval_status', {})}`",
+            ]
+        )
+
+    if report.ottoman_htr_metadata_summary:
+        hm_htr = report.ottoman_htr_metadata_summary
+        ssd = hm_htr.get("style_scope_decision", {})
+        lines.extend(
+            [
+                "",
+                "### Ottoman Turkish Handwritten (HTR) Provenance & Style Scope",
+                f"- **Experiment Kind:** `{hm_htr.get('experiment_kind', 'unspecified')}`",
+                f"- **Target Style / Decision Status:** `{ssd.get('target_style')}` / `{ssd.get('decision_status')}`",
+                f"- **Validated HTR Documents:** {hm_htr.get('document_count', 0)} (`distinct_writers={hm_htr.get('distinct_writers', 0)}`, `unknown_writer_docs={hm_htr.get('unknown_writer_documents', 0)}`)",
+                f"- **Known Styles:** `{hm_htr.get('by_known_style', {})}`",
+                f"- **Document Types:** `{hm_htr.get('by_document_type', {})}`",
+                f"- **Periods:** `{hm_htr.get('by_period', {})}`",
+                f"- **Regions:** `{hm_htr.get('by_region', {})}`",
+                f"- **Writing Qualities:** `{hm_htr.get('by_writing_quality', {})}`",
+                f"- **Access Control Policies:** `{hm_htr.get('by_access_control_policy', {})}`",
             ]
         )
 

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p10_ottoman_htr_document_metadata_v1.schema.json",
+  "title": "MIRAS OCR Ottoman Turkish HTR Document Metadata (p10_ottoman_htr_document_metadata_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "experiment_kind",
+    "warning",
+    "style_scope_decision",
+    "documents"
+  ],
+  "properties": {
+    "schema_version": { "const": "p10_ottoman_htr_document_metadata_v1" },
+    "profile_id": { "const": "ottoman_handwritten" },
+    "experiment_kind": { "type": "string", "minLength": 1 },
+    "warning": { "type": "string" },
+    "style_scope_decision": { "$ref": "#/$defs/style_scope_decision" },
+    "documents": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/ottoman_htr_doc_record" }
+    }
+  },
+  "$defs": {
+    "style_scope_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_style",
+        "terminology_note",
+        "decision_status",
+        "reviewer_id",
+        "decision_date",
+        "evidence_notes"
+      ],
+      "properties": {
+        "target_style": {
+          "enum": [
+            "ottoman_rika",
+            "ottoman_nesih",
+            "ottoman_talik",
+            "ottoman_divani",
+            "ottoman_siyakat",
+            "unverified_ottoman_style"
+          ]
+        },
+        "terminology_note": { "type": "string", "minLength": 1 },
+        "decision_status": {
+          "enum": [
+            "pending_reviewer",
+            "approved_by_paleographic_reviewer",
+            "rejected",
+            "not_applicable_synthetic_pipeline_validation"
+          ]
+        },
+        "reviewer_id": { "type": ["string", "null"] },
+        "decision_date": {
+          "anyOf": [
+            { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+            { "type": "null" }
+          ]
+        },
+        "evidence_notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ottoman_htr_doc_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "source_id",
+        "profile_id",
+        "language_code",
+        "script_code",
+        "writer_id",
+        "writer_identity_confidence",
+        "period",
+        "region",
+        "document_type",
+        "pen_ink",
+        "writing_quality",
+        "known_style",
+        "style_verified",
+        "contains_personal_data",
+        "access_control_policy",
+        "transcription_policy_id"
+      ],
+      "properties": {
+        "document_id": { "type": "string", "minLength": 1 },
+        "source_id": { "type": "string", "minLength": 1 },
+        "profile_id": { "const": "ottoman_handwritten" },
+        "language_code": { "const": "ota" },
+        "script_code": { "const": "Arab" },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^(writer_[a-z0-9_]+|unknown)$"
+        },
+        "writer_identity_confidence": {
+          "enum": ["verified_by_source", "reviewer_attributed", "unknown"]
+        },
+        "period": { "type": "string", "minLength": 1 },
+        "region": { "type": "string", "minLength": 1 },
+        "document_type": { "type": "string", "minLength": 1 },
+        "pen_ink": { "type": "string", "minLength": 1 },
+        "writing_quality": { "type": "string", "minLength": 1 },
+        "known_style": {
+          "enum": [
+            "ottoman_rika",
+            "ottoman_nesih",
+            "ottoman_talik",
+            "ottoman_divani",
+            "ottoman_siyakat",
+            "unverified_ottoman_style",
+            "unknown"
+          ]
+        },
+        "style_verified": { "type": "boolean" },
+        "contains_personal_data": { "type": "boolean" },
+        "access_control_policy": {
+          "enum": ["public_open", "local_research_only", "private_access_controlled"]
+        },
+        "transcription_policy_id": { "const": "ottoman_htr_diplomatic_v1" },
+        "font_file": { "type": ["string", "null"] },
+        "split": { "enum": ["train", "val", "test", "excluded", null] },
+        "experiment_kind": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

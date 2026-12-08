@@ -46,6 +46,7 @@ class SplitConfig:
     allow_private_controlled: bool = False
     allowed_streams: tuple[str, ...] | None = None
     exclude_special_token_lines: bool = False
+    writer_grouping: Literal["enforce", "writer_seen_fallback"] = "enforce"
 
     def __post_init__(self) -> None:
         if not self.dataset_version or not self.dataset_version.strip():
@@ -62,6 +63,8 @@ class SplitConfig:
             raise ValueError(f"Split ratios must sum to 1.0; got {total}.")
         if self.split_granularity not in ("document_or_writer", "page_prototype_only"):
             raise ValueError(f"Invalid split_granularity: {self.split_granularity!r}.")
+        if self.writer_grouping not in ("enforce", "writer_seen_fallback"):
+            raise ValueError(f"Invalid writer_grouping: {self.writer_grouping!r}.")
         if self.near_duplicate_hamming_threshold < 0 or self.near_duplicate_hamming_threshold > 64:
             raise ValueError("near_duplicate_hamming_threshold must be in [0, 64].")
         if self.allowed_streams is not None:
@@ -127,6 +130,7 @@ def verify_no_split_leakage(
     split_granularity: Literal["document_or_writer", "page_prototype_only"],
     text_modality: str,
     near_duplicate_hamming_threshold: int,
+    enforce_writer_disjoint: bool = True,
 ) -> None:
     """Verify zero page, image SHA-256, document, writer, or near-duplicate overlap across splits."""
     page_to_split: dict[str, str] = {}
@@ -168,7 +172,7 @@ def verify_no_split_leakage(
                 work_to_split[wid_grp] = split_name
 
                 writer_id = entry.get("writer_id")
-                if text_modality == "handwritten" and writer_id:
+                if enforce_writer_disjoint and text_modality == "handwritten" and writer_id and str(writer_id).strip().lower() != "unknown":
                     if writer_id in writer_to_split and writer_to_split[writer_id] != split_name:
                         raise DatasetLeakageError(
                             f"Writer leakage detected: writer_id={writer_id!r} spans '{writer_to_split[writer_id]}' and '{split_name}'."
@@ -396,7 +400,12 @@ def build_leakage_safe_split_manifest(
             else:
                 work_owner[wgrp] = pid
 
-            if target_spec.text_modality == "handwritten" and pg.writer_id:
+            if (
+                target_spec.text_modality == "handwritten"
+                and pg.writer_id
+                and pg.writer_id.strip().lower() != "unknown"
+                and config.writer_grouping == "enforce"
+            ):
                 if pg.writer_id in writer_owner:
                     uf.union(writer_owner[pg.writer_id], pid)
                 else:
@@ -489,18 +498,27 @@ def build_leakage_safe_split_manifest(
         split_granularity=config.split_granularity,
         text_modality=target_spec.text_modality,
         near_duplicate_hamming_threshold=config.near_duplicate_hamming_threshold,
+        enforce_writer_disjoint=(config.writer_grouping == "enforce"),
     )
+
+    if config.split_granularity == "page_prototype_only":
+        split_policy = "page_dhash_prototype_cluster_v1"
+    elif config.writer_grouping == "writer_seen_fallback":
+        split_policy = "document_dhash_cluster_writer_seen_v1"
+        warnings.append(
+            "WRITER_SEEN_WARNING: split_policy='document_dhash_cluster_writer_seen_v1' splits by document/dHash "
+            "while allowing the same writer across train/val/test; results MUST be labeled WRITER-SEEN and do NOT "
+            "measure writer-independent generalization."
+        )
+    else:
+        split_policy = "document_writer_dhash_cluster_v1"
 
     manifest_core: dict[str, Any] = {
         "schema_version": "p04_dataset_split_manifest_v1",
         "dataset_version": config.dataset_version,
         "profile_id": canonical_profile,
         "handwriting_style_filter": config.handwriting_style_filter,
-        "split_policy": (
-            "document_writer_dhash_cluster_v1"
-            if config.split_granularity == "document_or_writer"
-            else "page_dhash_prototype_cluster_v1"
-        ),
+        "split_policy": split_policy,
         "split_granularity": config.split_granularity,
         "random_seed": config.random_seed,
         "ratios": ratios,

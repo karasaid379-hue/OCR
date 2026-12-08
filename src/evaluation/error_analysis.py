@@ -291,6 +291,7 @@ def _select_examples(
     )
 
     def _fmt(s: EvaluatedLineSample) -> dict[str, Any]:
+        is_private = s.access_control_policy != "public_open"
         payload: dict[str, Any] = {
             "document_id": s.document_id,
             "source_id": s.source_id,
@@ -298,12 +299,18 @@ def _select_examples(
             "line_id": s.line_id,
             "font_style": s.font_style,
             "scan_quality": s.scan_quality,
-            "ref_text_raw": s.ref_text_raw,
-            "pred_text_raw": s.pred_text_raw,
+            "ref_text_raw": "[REDACTED_NON_PUBLIC_SOURCE]" if is_private else s.ref_text_raw,
+            "pred_text_raw": "[REDACTED_NON_PUBLIC_SOURCE]" if is_private else s.pred_text_raw,
             "cer": round(s.raw_metrics.cer, 6),
             "wer": round(s.raw_metrics.wer, 6),
             "confidence": round(s.confidence, 4) if s.confidence is not None else None,
+            "access_control_policy": s.access_control_policy,
         }
+        if s.profile_id == "ottoman_handwritten":
+            payload["writer_id"] = s.writer_id
+            payload["handwriting_style"] = s.handwriting_style
+            payload["document_type"] = s.document_type
+            payload["legibility"] = s.legibility
         if is_arabic:
             payload["diacritics_status"] = s.diacritics_status
             payload["search_cer"] = round(
@@ -314,10 +321,11 @@ def _select_examples(
             )
         return payload
 
+    has_non_public = any(s.access_control_policy != "public_open" for s in samples)
     return {
         "correct_examples": [_fmt(s) for s in correct_sorted[:max_correct]],
         "lowest_cer_examples": [_fmt(s) for s in lowest_cer_sorted[:max_lowest_cer]],
-        "correct_word_examples": correct_word_items,
+        "correct_word_examples": [] if has_non_public else correct_word_items,
         "incorrect_examples": [_fmt(s) for s in incorrect_sorted[:max_incorrect]],
     }
 
@@ -550,16 +558,20 @@ def build_error_analysis_report(
     dataset_summary: dict[str, Any] | None = None,
     train_char_counts: dict[str, int] | None = None,
     normalization_policy_id: str = "tr_latin_norm_v1",
+    writer_split_audit: dict[str, Any] | None = None,
+    experiment_kind: str | None = None,
 ) -> dict[str, Any]:
-    """Build complete P06/P07 evaluation, grouped error analysis, and root-cause attribution report."""
+    """Build complete P06-P10 evaluation, grouped error analysis, and root-cause attribution report."""
     is_arabic = normalization_policy_id.startswith("ar_") or normalization_policy_id.startswith("ottoman_") or any(
         s.profile_id.startswith("ar_") or s.profile_id.startswith("ottoman_") for s in samples
     )
     is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
         s.profile_id == "ar_historical_print" for s in samples
     )
-    is_ottoman_print = normalization_policy_id == "ottoman_norm_v1" or any(
-        s.profile_id == "ottoman_print" for s in samples
+    is_ottoman_htr = any(s.profile_id == "ottoman_handwritten" for s in samples)
+    is_ottoman_print = (not is_ottoman_htr) and (
+        normalization_policy_id == "ottoman_norm_v1"
+        or any(s.profile_id == "ottoman_print" for s in samples)
     )
     core_eval = evaluate_line_predictions(samples, normalization_policy_id=normalization_policy_id)
     char_analysis = _collect_character_analysis(samples)
@@ -599,6 +611,31 @@ def build_error_analysis_report(
     by_pointing_regime = (
         _group_metrics_raw(samples, lambda s: s.orthographic_pointing_regime)
         if is_ottoman_print
+        else {}
+    )
+    by_writer = (
+        _group_metrics_raw(samples, lambda s: s.writer_id)
+        if is_ottoman_htr
+        else {}
+    )
+    by_handwriting_style = (
+        _group_metrics_raw(samples, lambda s: s.handwriting_style)
+        if is_ottoman_htr
+        else {}
+    )
+    by_document_type = (
+        _group_metrics_raw(samples, lambda s: s.document_type)
+        if is_ottoman_htr
+        else {}
+    )
+    by_legibility = (
+        _group_metrics_raw(samples, lambda s: s.legibility)
+        if is_ottoman_htr
+        else {}
+    )
+    by_transcription_confidence = (
+        _group_metrics_raw(samples, lambda s: s.transcription_confidence)
+        if is_ottoman_htr
         else {}
     )
 
@@ -669,7 +706,9 @@ def build_error_analysis_report(
         search_cer = float(core_eval["overall"]["search_diacritic_insensitive"]["micro_cer"])
         assert arabic_analysis is not None
         mv = arabic_analysis["model_vs_annotation_inconsistency"]
-        if is_ottoman_print:
+        if is_ottoman_htr:
+            charset_name = "ottoman_arabic_htr_v1"
+        elif is_ottoman_print:
             charset_name = "ottoman_arabic_print_v1"
         elif is_historical_arabic:
             charset_name = "ar_historical_print_v1"
@@ -717,11 +756,21 @@ def build_error_analysis_report(
         grouped_metrics["by_diacritic_density"] = by_diacritic_density
     if is_ottoman_print:
         grouped_metrics["by_orthographic_pointing_regime"] = by_pointing_regime
+    if is_ottoman_htr:
+        grouped_metrics["by_writer"] = by_writer
+        grouped_metrics["by_handwriting_style"] = by_handwriting_style
+        grouped_metrics["by_document_type"] = by_document_type
+        grouped_metrics["by_legibility"] = by_legibility
+        grouped_metrics["by_transcription_confidence"] = by_transcription_confidence
+        grouped_metrics["by_diacritic_density"] = _group_metrics_raw(
+            samples, lambda s: s.diacritic_density_bucket
+        )
 
     report: dict[str, Any] = {
         "split_name": split_name,
         "is_historical_arabic": is_historical_arabic,
         "is_ottoman_print": is_ottoman_print,
+        "is_ottoman_htr": is_ottoman_htr,
         "evaluation": core_eval,
         "grouped_raw_metrics": grouped_metrics,
         "character_errors": char_analysis,
@@ -746,6 +795,22 @@ def build_error_analysis_report(
 
         report["ottoman_specialist_analysis"] = collect_ottoman_specialist_confusions(samples)
         report["ottoman_error_gallery"] = build_ottoman_error_gallery(samples)
+    if is_ottoman_htr:
+        from src.evaluation.htr_analysis import (
+            build_htr_ambiguity_gallery,
+            build_htr_stratified_report,
+        )
+
+        report["htr_analysis"] = build_htr_stratified_report(
+            samples,
+            writer_split_audit=writer_split_audit,
+            experiment_kind=experiment_kind,
+        )
+        report["htr_ambiguity_gallery"] = build_htr_ambiguity_gallery(
+            samples,
+            writer_split_audit=writer_split_audit,
+            experiment_kind=experiment_kind,
+        )
     return report
 
 
@@ -770,8 +835,11 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     ar = report.get("arabic_error_analysis")
     is_arabic = ar is not None
     is_historical_arabic = bool(report.get("is_historical_arabic"))
-    is_ottoman_print = bool(report.get("is_ottoman_print"))
-    if is_ottoman_print:
+    is_ottoman_htr = bool(report.get("is_ottoman_htr"))
+    is_ottoman_print = bool(report.get("is_ottoman_print")) and not is_ottoman_htr
+    if is_ottoman_htr:
+        phase_label = "Phase P10 Ottoman Turkish Handwritten (HTR)"
+    elif is_ottoman_print:
         phase_label = "Phase P09 Ottoman Turkish Printed (Matbu)"
     elif is_historical_arabic:
         phase_label = "Phase P08 Historical Arabic"
@@ -783,12 +851,19 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     lines: list[str] = [
         f"# MIRAS OCR {phase_label} Evaluation & Error Analysis Report (`{report['split_name']}` split)",
         "",
+    ]
+    if is_ottoman_htr and report.get("htr_analysis"):
+        for banner in report["htr_analysis"].get("banners", []):
+            lines.append(f"> **NOTICE:** {banner}")
+        if report["htr_analysis"].get("banners"):
+            lines.append("")
+    lines.extend([
         "## 1. Metric Definitions & Normalization Separation",
         f"- **CER:** `{ev['metrics_definition']['cer_formula']}`",
         f"- **WER:** `{ev['metrics_definition']['wer_formula']}` (word tokenization: `{ev['metrics_definition']['word_tokenization']}`)",
         f"- **Raw Metric Policy:** {ev['metrics_definition']['raw_metric_policy']}",
         f"- **Normalized Metric Policy (`{ev['metrics_definition']['normalized_metric_policy_id']}`):** {ev['metrics_definition']['normalized_metric_description']}",
-    ]
+    ])
     if is_arabic and "search_metric_description" in ev["metrics_definition"]:
         lines.append(
             f"- **Search Metric Policy (Separate):** {ev['metrics_definition']['search_metric_description']}"
@@ -916,6 +991,28 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
                 lines.extend(["", f"### {sec_label}", "", "| Ref | Pred | Count | Category |", "|---|---|---:|---|"])
                 for item in items[:10]:
                     lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |")
+
+    if is_ottoman_htr and report.get("htr_analysis"):
+        htr_a = report["htr_analysis"]
+        for title, key in (
+            ("7A. HTR Error Breakdown by Writer (Pseudonymous)", "by_writer"),
+            ("7B. HTR Error Breakdown by Handwriting Style", "by_handwriting_style"),
+            ("7C. HTR Error Breakdown by Line Legibility", "by_legibility"),
+            ("7D. HTR Error Breakdown by Document Type", "by_document_type"),
+            ("7E. HTR Error Breakdown by Transcription Confidence", "by_transcription_confidence"),
+        ):
+            lines.extend(["", f"## {title}", ""])
+            rows = list(grouped.get(key, {}).items())
+            if rows:
+                lines.extend(_md_metrics_table(rows))
+            else:
+                lines.append("_No samples in this grouping._")
+
+        lines.extend(["", "## 7F. HTR Error-Type Separation Summary", ""])
+        for err_cat, err_m in htr_a.get("error_type_breakdown", {}).items():
+            lines.append(
+                f"- `{err_cat}`: lines={err_m['line_count']}, raw_micro_cer={err_m['micro_cer']:.4f}"
+            )
 
     if grouped.get("by_preprocessing_recipe"):
         lines.extend(["", "## 8. Preprocessing Profile Comparison (Raw Metrics)", ""])
@@ -1085,7 +1182,9 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
             )
 
     if ex.get("correct_word_examples"):
-        if is_ottoman_print:
+        if is_ottoman_htr:
+            word_hdr = "### Correctly Recognized Ottoman HTR Words (Exact Word Matches)"
+        elif is_ottoman_print:
             word_hdr = "### Correctly Recognized Ottoman Words (Exact Word Matches)"
         elif is_arabic:
             word_hdr = "### Correctly Recognized Arabic Words (Exact Word Matches)"

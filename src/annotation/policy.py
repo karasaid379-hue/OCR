@@ -40,6 +40,7 @@ SPECIAL_TOKENS_V1: dict[str, str] = {
     "[[UNCERTAIN:<candidate>]]": "Partially readable span with candidate transcription inside the tag.",
     "[[LACUNA]]": "Physical tear, hole, stain, or missing paper area where text was lost.",
     "[[STRIKE:<text>]]": "Struck-through or crossed-out historical text still legible in the image.",
+    "[[INSERTION:<text>]]": "Interlinear or marginal scribal insertion anchored into the line.",
     "[[SYMBOL]]": "Inline non-linguistic ornament, seal, or marginal sign inside a text line.",
 }
 
@@ -111,7 +112,8 @@ def validate_raw_transcription(
             raise TranscriptionPolicyError(
                 f"text_raw uses inconsistent ad-hoc {label}. "
                 "Use documented SPECIAL_TOKENS_V1 markers instead: "
-                "[[ILLEGIBLE]], [[UNCERTAIN:candidate]], [[LACUNA]], [[STRIKE:text]], or [[SYMBOL]]."
+                "[[ILLEGIBLE]], [[UNCERTAIN:candidate]], [[LACUNA]], [[STRIKE:text]], "
+                "[[INSERTION:text]], or [[SYMBOL]]."
             )
 
     tokens_used: list[str] = []
@@ -137,6 +139,11 @@ def validate_raw_transcription(
             struck = inner[len("STRIKE:") :]
             if not struck.strip():
                 raise TranscriptionPolicyError("[[STRIKE:...]] requires non-empty text.")
+            tokens_used.append(full_token)
+        elif inner.startswith("INSERTION:"):
+            inserted = inner[len("INSERTION:") :]
+            if not inserted.strip():
+                raise TranscriptionPolicyError("[[INSERTION:...]] requires non-empty inserted text.")
             tokens_used.append(full_token)
         else:
             raise TranscriptionPolicyError(

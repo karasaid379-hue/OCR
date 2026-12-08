@@ -123,3 +123,47 @@ Ottoman Turkish printed (*matbu*) books, official gazettes, legal compendia, and
    - `text_normalized` (`ottoman_norm_v1`): Unicode `NFC` + collapsed horizontal ASCII whitespace **only**; preserves `پ چ ژ گ ڭ`, `ك/ک`, `ی/ي/ى`, `ه/ة/ۀ/هٔ`, *harakat*, *tatweel*, `٭`, and numerals.
    - `text_search`: Strips *harakat*, combining hamza marks, and *tatweel* only.
    - `text_search_ottoman_canonical_folded` (opt-in Ottoman search helper): Folds cross-edition typographic code points (`ک->ك`, `ی->ي`, `ۀ/ہ/ھ->ه`, `أ/إ/آ->ا`) for retrieval while **never** folding `پ چ ژ گ ڭ`, `ة/ه`, or `ى/ي`.
+
+---
+
+## 7. Phase P10 Addendum — Ottoman Turkish Handwritten Text Recognition (`ottoman_htr_diplomatic_v1`)
+
+Ottoman Turkish handwritten manuscripts, correspondence (*mektup*), petitions (*arzuhal*), registers (*defter*), and official memoranda (*tezkire*) follow **diplomatic Ottoman-script HTR transcription** (`ottoman_htr_diplomatic_v1`) under a **single reviewer-verified style scope** (see [docs/p10_ottoman_htr_style_scope.md](p10_ottoman_htr_style_scope.md)).
+
+### 7.1. Style Scope & Paleographic Separation
+
+1. **Single Target Style Only:** Real HTR annotation and training proceed only after a paleographic reviewer records a `style_scope_decision` (`approved_by_paleographic_reviewer`) selecting one sufficiently represented style (e.g., `ottoman_rika`).
+2. **Ottoman *Rik'a* $\neq$ Arabic *Ruq'ah*:** Do not merge `ottoman_rika` with `ar_ruqah` (`ar_handwritten`) or guess unverified styles. Unknown style stays `"unverified_ottoman_style"` / `"unknown"` with `style_verified=false`.
+3. **Never Assume Printed Weights Solve Handwriting:** `ottoman_print` (*matbu*) and `ottoman_handwritten` remain strictly separated in datasets, charsets (`ottoman_arabic_htr_v1`), checkpoints, and evaluation reports.
+
+### 7.2. Line Bounding-Box & Polygon Rules
+
+- Draw exact `original_page` line bounding boxes (and optional polygons when lines slant or curve) that enclose **all ascenders, descenders, dots (*nuqta*), *harakat*, and *keşîde* strokes** belonging to that line without clipping dots above/below the baseline.
+- Keep adjacent line ascenders/descenders separated cleanly; do not mirror or flip the page or line crop.
+
+### 7.3. Diplomatic HTR Transcription Rules (`text_raw`)
+
+1. **Logical RTL Unicode Order & Task Boundary:** Record Ottoman Arabic-script Unicode (`script_code="Arab"`) in logical reading order verbatim in `text_raw`. Never expand abbreviations silently, never modernize Ottoman vocabulary/orthography to Republican Turkish, and never output Latin transliteration (`çevriyazı`).
+2. **Abbreviations (`contains_abbreviation=true`):** Preserve scribal abbreviations and shorthand formulas verbatim as written (e.g., `اهـ`, `الخ`, `ج`, `ص`, `في`, abbreviated date/honorific strokes) and set `contains_abbreviation=true` in `p10_ottoman_htr_line_metadata_v1`.
+3. **Rik'a Dot Conventions (Dashes/Carets) & Ligatures:**
+   - In Ottoman *Rik'a*, double dots are frequently joined as a short dash and triple dots as a caret (`ـٛ`), while letters like `س/ش` may flatten and `د/ر/و/ز` or dense ligatures (`لا`, `الله`, `في`) may compress.
+   - Transcribe the intended standard Ottoman letter **only** when the reading is paleographically unambiguous in the manuscript's ductus.
+   - Whenever dot count, tooth identity, or ligature reading is genuinely ambiguous, do **not** invent a guess: record `[[UNCERTAIN:<candidate>]]` (or `[[ILLEGIBLE]]` if unreadable) and explain the ambiguity in `ambiguity_notes` + `reviewer_ambiguity_flag=true`.
+4. **Scribal Insertions, Deletions, Damage & Uncertainty (`SPECIAL_TOKENS_V1`):**
+   - `[[INSERTION:<text>]]`: Interlinear or marginal addition written by the scribe/author anchored into the line (`contains_insertion=true` in line metadata).
+   - `[[STRIKE:<text>]]`: Legible struck-through or crossed-out handwritten text (`contains_deletion=true` in line metadata).
+   - `[[ILLEGIBLE]]` / `[[UNCERTAIN:<candidate>]]` / `[[LACUNA]]` / `[[SYMBOL]]`: Unreadable ink, uncertain reading, paper tear/stain, or seal/ornament.
+   - `SplitConfig(exclude_special_token_lines=True)` keeps these lines in archival ground truth while deterministically excluding unresolved `[[...]]` lines from CTC training targets.
+5. **Diacritics & Punctuation:** Preserve visible *harakat*, *tenvin*, *hamza* forms, and punctuation verbatim (`diacritics_status` recorded per line).
+
+### 7.4. Line Legibility, Transcription Confidence & Second-Reviewer Audit
+
+Every line in `p10_ottoman_htr_line_metadata_v1` records:
+- **`legibility`:** `clear` (crisp ductus and unambiguous letterforms), `partly_legible` (hurried/faded/cramped strokes or merged dots requiring careful reading), or `difficult` (severe ink spread, overlaps, damage, or highly ambiguous script).
+- **`transcription_confidence`:** `high`, `medium`, or `low` (annotator/reviewer certainty in the diplomatic reading).
+- **Audit History:** All reviewer corrections (`review_status="corrected"`) preserve `previous_text_raw`, `new_text_raw`, `previous_bbox`, `new_bbox`, `actor_id != annotator_id`, and UTC timestamp in the immutable `audit_trail` inside `p04_page_annotations_v1`.
+
+### 7.5. Privacy, Ethics & Restricted Manuscripts
+
+- Store only pseudonymous `writer_id` identifiers (`^writer_[a-z0-9_]+$` or `"unknown"`); keep any real-person mapping outside the repository.
+- Mark modern or private manuscripts containing personal data with `contains_personal_data=true` and `access_control_policy="private_access_controlled"`. Restricted sources (`license_status="restricted"`) are excluded from annotation and training, and non-`public_open` line texts/crop paths are automatically redacted from generated evaluation reports and logs.

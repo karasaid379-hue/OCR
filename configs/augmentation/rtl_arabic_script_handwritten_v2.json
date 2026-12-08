@@ -1,0 +1,59 @@
+{
+  "policy_id": "rtl_arabic_script_handwritten_v2",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Realistic Phase P10 handwriting training-time augmentation policy (slant shear, subtle pen-nib stroke width, low-frequency elastic baseline wave, rotation, contrast, mild blur/noise). Horizontal and vertical flips are strictly forbidden.",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.45,
+    "min_angle_deg": -2.2,
+    "max_angle_deg": 2.2
+  },
+  "slant_shear": {
+    "enabled": true,
+    "probability": 0.4,
+    "min_shear": -0.08,
+    "max_shear": 0.08
+  },
+  "stroke_width": {
+    "enabled": true,
+    "probability": 0.35,
+    "strength_min": 0.12,
+    "strength_max": 0.28
+  },
+  "small_elastic": {
+    "enabled": true,
+    "probability": 0.3,
+    "max_displacement_px": 1.4,
+    "smoothing_sigma": 6.0
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.5,
+    "contrast_min": 0.84,
+    "contrast_max": 1.16,
+    "brightness_min": -16.0,
+    "brightness_max": 16.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.2,
+    "kernel_size": 3,
+    "sigma_min": 0.3,
+    "sigma_max": 0.6
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.3,
+    "gaussian_sigma_min": 1.5,
+    "gaussian_sigma_max": 5.5
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.25,
+    "max_shift_ratio": 0.025
+  }
+}

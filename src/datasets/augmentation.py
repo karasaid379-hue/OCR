@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from src.datasets.exceptions import AugmentationPolicyError
 from src.image_processing.deskew import rotate_image
@@ -40,6 +41,9 @@ class AugmentationConfig:
     mild_gaussian_blur: dict[str, Any]
     scan_noise: dict[str, Any]
     subtle_perspective: dict[str, Any]
+    slant_shear: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
+    stroke_width: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
+    small_elastic: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
 
     def __post_init__(self) -> None:
         if self.allow_horizontal_flip:
@@ -81,6 +85,9 @@ class AugmentationConfig:
             mild_gaussian_blur=dict(payload["mild_gaussian_blur"]),
             scan_noise=dict(payload["scan_noise"]),
             subtle_perspective=dict(payload["subtle_perspective"]),
+            slant_shear=dict(payload.get("slant_shear", {"enabled": False})),
+            stroke_width=dict(payload.get("stroke_width", {"enabled": False})),
+            small_elastic=dict(payload.get("small_elastic", {"enabled": False})),
         )
 
 
@@ -293,6 +300,167 @@ def apply_subtle_perspective(
     return np.ascontiguousarray(round_clip_uint8(out))
 
 
+def _bilinear_sample_grid(
+    arr: np.ndarray,
+    src_x: np.ndarray,
+    src_y: np.ndarray,
+    *,
+    fill_value: int = 255,
+) -> np.ndarray:
+    """Inverse-bilinear sample ``arr`` at continuous coordinates ``(src_x, src_y)``."""
+    height, width = arr.shape[:2]
+    inside = (src_x >= 0.0) & (src_x <= width - 1.0) & (src_y >= 0.0) & (src_y <= height - 1.0)
+    cx = np.clip(src_x, 0.0, width - 1.0)
+    cy = np.clip(src_y, 0.0, height - 1.0)
+    x0 = np.floor(cx).astype(np.intp)
+    y0 = np.floor(cy).astype(np.intp)
+    x1 = np.minimum(x0 + 1, width - 1)
+    y1 = np.minimum(y0 + 1, height - 1)
+    wx = cx - x0
+    wy = cy - y0
+
+    arr_f = arr.astype(np.float64)
+    if arr.ndim == 2:
+        interp = (
+            (1.0 - wy) * ((1.0 - wx) * arr_f[y0, x0] + wx * arr_f[y0, x1])
+            + wy * ((1.0 - wx) * arr_f[y1, x0] + wx * arr_f[y1, x1])
+        )
+        out = np.where(inside, interp, float(fill_value))
+        return np.ascontiguousarray(round_clip_uint8(out))
+
+    wx3 = wx[:, :, None]
+    wy3 = wy[:, :, None]
+    interp = (
+        (1.0 - wy3) * ((1.0 - wx3) * arr_f[y0, x0] + wx3 * arr_f[y0, x1])
+        + wy3 * ((1.0 - wx3) * arr_f[y1, x0] + wx3 * arr_f[y1, x1])
+    )
+    out = np.where(inside[:, :, None], interp, float(fill_value))
+    return np.ascontiguousarray(round_clip_uint8(out))
+
+
+def apply_slant_shear(
+    image: np.ndarray,
+    shear_x: float,
+    *,
+    fill_value: int = 255,
+) -> np.ndarray:
+    """Apply a realistic handwriting horizontal slant shear without clipping endpoints or dots."""
+    arr = _validate_line_uint8_array(image)
+    shear = float(shear_x)
+    if abs(shear) > 0.15:
+        raise AugmentationPolicyError(
+            f"Slant shear magnitude |shear_x|={abs(shear):.4f} exceeds label-preserving limit 0.15."
+        )
+    if abs(shear) < 1e-9:
+        return arr.copy()
+
+    height, width = arr.shape[:2]
+    pad_x = max(2, math.ceil(abs(shear) * height * 0.5) + 2)
+    if arr.ndim == 2:
+        padded = np.pad(arr, ((0, 0), (pad_x, pad_x)), mode="constant", constant_values=fill_value)
+    else:
+        padded = np.pad(
+            arr, ((0, 0), (pad_x, pad_x), (0, 0)), mode="constant", constant_values=fill_value
+        )
+    pw = padded.shape[1]
+    yy, xx = np.meshgrid(
+        np.arange(height, dtype=np.float64),
+        np.arange(pw, dtype=np.float64),
+        indexing="ij",
+    )
+    cy = (height - 1.0) * 0.5
+    src_x = xx - shear * (yy - cy)
+    src_y = yy
+    warped = _bilinear_sample_grid(padded, src_x, src_y, fill_value=fill_value)
+    return np.ascontiguousarray(warped[:, pad_x : pad_x + width])
+
+
+def apply_stroke_width_variation(
+    image: np.ndarray,
+    *,
+    mode: str,
+    strength: float,
+) -> np.ndarray:
+    """Apply gentle grayscale 2x2 min/max morphological blending to simulate pen-nib width variation.
+
+    Note: P02's ``erode``/``dilate`` require ``ImageMode.BINARY``, so grayscale line crops use
+    this pure-NumPy 2x2 sliding-window min/max blend (``strength <= 0.35``) to preserve dots.
+    """
+    arr = _validate_line_uint8_array(image)
+    if mode not in ("thicken", "thin"):
+        raise AugmentationPolicyError(f"mode must be 'thicken' or 'thin'; got {mode!r}.")
+    alpha = float(strength)
+    if not (0.0 <= alpha <= 0.35):
+        raise AugmentationPolicyError(
+            f"stroke_width strength must be in [0.0, 0.35] to preserve diacritics/dots; got {alpha}."
+        )
+    if alpha < 1e-6:
+        return arr.copy()
+
+    def _blend_2d(chan: np.ndarray) -> np.ndarray:
+        padded = np.pad(chan, ((0, 1), (0, 1)), mode="edge")
+        windows = sliding_window_view(padded, (2, 2))
+        morph = windows.min(axis=(2, 3)) if mode == "thicken" else windows.max(axis=(2, 3))
+        blended = (1.0 - alpha) * chan.astype(np.float64) + alpha * morph.astype(np.float64)
+        return round_clip_uint8(blended)
+
+    if arr.ndim == 2:
+        return np.ascontiguousarray(_blend_2d(arr))
+    channels = [_blend_2d(arr[:, :, c]) for c in range(arr.shape[2])]
+    return np.ascontiguousarray(np.stack(channels, axis=2))
+
+
+def _separable_gaussian_smooth_2d(field: np.ndarray, sigma: float) -> np.ndarray:
+    """Smooth a 2D float64 displacement field with a separable 1D Gaussian kernel in NumPy."""
+    sig = max(0.5, float(sigma))
+    radius = max(1, int(math.ceil(2.5 * sig)))
+    coords = np.arange(-radius, radius + 1, dtype=np.float64)
+    k1d = np.exp(-(coords * coords) / (2.0 * sig * sig))
+    k1d /= float(np.sum(k1d))
+
+    pad_y = np.pad(field, ((radius, radius), (0, 0)), mode="reflect")
+    win_y = sliding_window_view(pad_y, len(k1d), axis=0)
+    tmp = np.tensordot(win_y, k1d, axes=([2], [0]))
+
+    pad_x = np.pad(tmp, ((0, 0), (radius, radius)), mode="reflect")
+    win_x = sliding_window_view(pad_x, len(k1d), axis=1)
+    return np.tensordot(win_x, k1d, axes=([2], [0]))
+
+
+def apply_small_elastic_displacement(
+    image: np.ndarray,
+    *,
+    max_displacement_px: float,
+    smoothing_sigma: float,
+    rng: np.random.Generator,
+    fill_value: int = 255,
+) -> np.ndarray:
+    """Apply a smooth low-frequency handwriting elastic warp moving strokes and dots coherently."""
+    arr = _validate_line_uint8_array(image)
+    max_disp = float(max_displacement_px)
+    if not (0.0 <= max_disp <= 2.5):
+        raise AugmentationPolicyError(
+            f"max_displacement_px must be in [0.0, 2.5] to preserve letter identity; got {max_disp}."
+        )
+    if max_disp < 1e-6:
+        return arr.copy()
+
+    height, width = arr.shape[:2]
+    dx = _separable_gaussian_smooth_2d(rng.uniform(-1.0, 1.0, size=(height, width)), smoothing_sigma)
+    dy = _separable_gaussian_smooth_2d(rng.uniform(-1.0, 1.0, size=(height, width)), smoothing_sigma)
+
+    scale = max(float(np.max(np.abs(dx))), float(np.max(np.abs(dy))), 1e-8)
+    dx = (dx / scale) * max_disp
+    dy = (dy / scale) * max_disp
+
+    yy, xx = np.meshgrid(
+        np.arange(height, dtype=np.float64),
+        np.arange(width, dtype=np.float64),
+        indexing="ij",
+    )
+    return _bilinear_sample_grid(arr, xx + dx, yy + dy, fill_value=fill_value)
+
+
 class TrainingAugmentor:
     """Applies profile-appropriate, label-preserving augmentations ONLY to the ``train`` split."""
 
@@ -339,6 +507,42 @@ class TrainingAugmentor:
             angle = float(gen.uniform(float(rot_cfg["min_angle_deg"]), float(rot_cfg["max_angle_deg"])))
             out = apply_small_rotation(out, angle, fill_value=self.config.fill_value)
             applied.append({"transform": "small_rotation", "angle_deg": round(angle, 4)})
+
+        slant_cfg = self.config.slant_shear
+        if slant_cfg.get("enabled") and float(gen.random()) < float(slant_cfg["probability"]):
+            shear = float(gen.uniform(float(slant_cfg["min_shear"]), float(slant_cfg["max_shear"])))
+            out = apply_slant_shear(out, shear, fill_value=self.config.fill_value)
+            applied.append({"transform": "slant_shear", "shear_x": round(shear, 4)})
+
+        elastic_cfg = self.config.small_elastic
+        if elastic_cfg.get("enabled") and float(gen.random()) < float(elastic_cfg["probability"]):
+            max_disp = float(elastic_cfg["max_displacement_px"])
+            sm_sigma = float(elastic_cfg["smoothing_sigma"])
+            out = apply_small_elastic_displacement(
+                out,
+                max_displacement_px=max_disp,
+                smoothing_sigma=sm_sigma,
+                rng=gen,
+                fill_value=self.config.fill_value,
+            )
+            applied.append(
+                {
+                    "transform": "small_elastic",
+                    "max_displacement_px": round(max_disp, 3),
+                    "smoothing_sigma": round(sm_sigma, 2),
+                }
+            )
+
+        stroke_cfg = self.config.stroke_width
+        if stroke_cfg.get("enabled") and float(gen.random()) < float(stroke_cfg["probability"]):
+            mode = "thicken" if float(gen.random()) < 0.5 else "thin"
+            strength = float(
+                gen.uniform(float(stroke_cfg["strength_min"]), float(stroke_cfg["strength_max"]))
+            )
+            out = apply_stroke_width_variation(out, mode=mode, strength=strength)
+            applied.append(
+                {"transform": "stroke_width", "mode": mode, "strength": round(strength, 4)}
+            )
 
         persp_cfg = self.config.subtle_perspective
         if persp_cfg.get("enabled") and float(gen.random()) < float(persp_cfg["probability"]):

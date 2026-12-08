@@ -13,6 +13,10 @@ from src.training.exceptions import (
     TrainingError,
     TrainingOutOfMemoryError,
 )
+from src.training.htr_diagnostics import (
+    analyze_htr_training_run,
+    render_htr_training_diagnostics_markdown,
+)
 from src.training.reproducibility import collect_environment_provenance, seed_everything
 from src.training.trainer import CRNNLineTrainer, EpochMetrics, TrainingRunResult
 
@@ -27,6 +31,8 @@ __all__ = [
     "TrainingError",
     "TrainingOutOfMemoryError",
     "TrainingRunResult",
+    "analyze_htr_training_run",
     "collect_environment_provenance",
+    "render_htr_training_diagnostics_markdown",
     "seed_everything",
 ]

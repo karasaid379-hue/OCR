@@ -373,6 +373,16 @@ class EvaluatedLineSample:
     diacritic_density: float | None = None
     diacritic_density_bucket: str = "not_applicable"
     orthographic_pointing_regime: str = "unspecified"
+    writer_id: str = "unspecified"
+    handwriting_style: str = "unspecified"
+    document_type: str = "unspecified"
+    legibility: str = "unspecified"
+    transcription_confidence: str = "unspecified"
+    reviewer_ambiguity_flag: bool = False
+    contains_abbreviation: bool = False
+    contains_insertion: bool = False
+    contains_deletion: bool = False
+    access_control_policy: str = "public_open"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize evaluated line sample."""
@@ -418,6 +428,17 @@ class EvaluatedLineSample:
             payload["diacritic_density_bucket"] = self.diacritic_density_bucket
         if self.profile_id == "ottoman_print" or self.orthographic_pointing_regime != "unspecified":
             payload["orthographic_pointing_regime"] = self.orthographic_pointing_regime
+        if self.profile_id == "ottoman_handwritten" or self.writer_id != "unspecified":
+            payload["writer_id"] = self.writer_id
+            payload["handwriting_style"] = self.handwriting_style
+            payload["document_type"] = self.document_type
+            payload["legibility"] = self.legibility
+            payload["transcription_confidence"] = self.transcription_confidence
+            payload["reviewer_ambiguity_flag"] = self.reviewer_ambiguity_flag
+            payload["contains_abbreviation"] = self.contains_abbreviation
+            payload["contains_insertion"] = self.contains_insertion
+            payload["contains_deletion"] = self.contains_deletion
+            payload["access_control_policy"] = self.access_control_policy
         return payload
 
 
@@ -441,6 +462,16 @@ def build_evaluated_line_sample(
     printing_region: str = "unspecified",
     damage_level: str = "unspecified",
     orthographic_pointing_regime: str = "unspecified",
+    writer_id: str = "unspecified",
+    handwriting_style: str = "unspecified",
+    document_type: str = "unspecified",
+    legibility: str = "unspecified",
+    transcription_confidence: str = "unspecified",
+    reviewer_ambiguity_flag: bool = False,
+    contains_abbreviation: bool = False,
+    contains_insertion: bool = False,
+    contains_deletion: bool = False,
+    access_control_policy: str = "public_open",
 ) -> EvaluatedLineSample:
     """Create an ``EvaluatedLineSample`` computing separate raw, normalized, and search metrics."""
     ref_norm, ref_search = derive_normalized_and_search_text(
@@ -495,6 +526,16 @@ def build_evaluated_line_sample(
         diacritic_density=diac_density,
         diacritic_density_bucket=diac_bucket,
         orthographic_pointing_regime=orthographic_pointing_regime,
+        writer_id=writer_id,
+        handwriting_style=handwriting_style,
+        document_type=document_type,
+        legibility=legibility,
+        transcription_confidence=transcription_confidence,
+        reviewer_ambiguity_flag=reviewer_ambiguity_flag,
+        contains_abbreviation=contains_abbreviation,
+        contains_insertion=contains_insertion,
+        contains_deletion=contains_deletion,
+        access_control_policy=access_control_policy,
     )
 
 
@@ -565,9 +606,12 @@ def evaluate_line_predictions(
     is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
         s.profile_id == "ar_historical_print" for s in samples
     )
-    is_ottoman_print = normalization_policy_id == "ottoman_norm_v1" or any(
-        s.profile_id == "ottoman_print" for s in samples
+    is_ottoman_htr = any(s.profile_id == "ottoman_handwritten" for s in samples)
+    is_ottoman_print = (not is_ottoman_htr) and (
+        normalization_policy_id == "ottoman_norm_v1"
+        or any(s.profile_id == "ottoman_print" for s in samples)
     )
+    is_any_ottoman = is_ottoman_print or is_ottoman_htr
 
     overall_search = aggregate_line_metrics(
         (s.search_metrics or s.normalized_metrics) for s in samples
@@ -606,10 +650,10 @@ def evaluate_line_predictions(
             )
             for s in samples
         ]
-        if is_ottoman_print
+        if is_any_ottoman
         else []
     )
-    overall_ottoman_folded = aggregate_line_metrics(ottoman_folded_results) if is_ottoman_print else None
+    overall_ottoman_folded = aggregate_line_metrics(ottoman_folded_results) if is_any_ottoman else None
 
     # Secondary punctuation-detached WER diagnostic for Arabic print lines.
     raw_punct_word_aligns = [
@@ -652,7 +696,16 @@ def evaluate_line_predictions(
     if overall_ottoman_folded is not None:
         arabic_tok_diag["search_ottoman_canonical_folded"] = overall_ottoman_folded.to_dict()
 
-    if is_ottoman_print:
+    if is_ottoman_htr:
+        raw_policy_desc = (
+            "Exact diplomatic Ottoman HTR (ottoman_htr_diplomatic_v1) UTF-8 comparison on text_raw "
+            "preserving Ottoman/Persian letters, unexpanded abbreviations, diacritics, punctuation, and numerals."
+        )
+        norm_policy_desc = (
+            "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs (ottoman_norm_v1); "
+            "preserves Ottoman/Persian letters, kef/ye/he-izafet distinctions, harakat, tatweel, and numerals."
+        )
+    elif is_ottoman_print:
         raw_policy_desc = (
             "Exact diplomatic Ottoman-script UTF-8 code-point comparison on text_raw preserving "
             "Ottoman/Persian letters (پ چ ژ گ ڭ ک ی ۀ ہ ھ), kef/ye/he-izafet forms (ك vs ک, "
