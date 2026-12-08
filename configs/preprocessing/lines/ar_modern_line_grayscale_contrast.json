@@ -1,0 +1,21 @@
+{
+  "recipe_name": "ar_modern_line_grayscale_contrast",
+  "profile_id": "ar_modern_print",
+  "description": "Dot- and harakat-preserving line-crop preprocessing recipe for Modern Arabic printed OCR: BT.601 grayscale + global histogram equalization (no median filter or morphological opening).",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "equalize_histogram",
+      "enabled": true,
+      "params": {}
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -72,6 +72,9 @@ class DatasetValidationReport:
     geometry_summary: dict[str, Any]
     excluded_records_count: int
     warnings: tuple[str, ...]
+    arabic_char_group_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    diacritics_distribution: dict[str, Any] = field(default_factory=dict)
+    unicode_combining_audit: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize validation report to a JSON-compatible dictionary."""
@@ -103,6 +106,9 @@ class DatasetValidationReport:
             "missing_from_train_chars": list(self.missing_from_train_chars),
             "unseen_in_train_but_in_eval_chars": list(self.unseen_in_train_but_in_eval_chars),
             "turkish_critical_char_counts": self.turkish_critical_char_counts,
+            "arabic_char_group_counts": self.arabic_char_group_counts,
+            "diacritics_distribution": self.diacritics_distribution,
+            "unicode_combining_audit": self.unicode_combining_audit,
             "geometry_summary": self.geometry_summary,
             "excluded_records_count": self.excluded_records_count,
             "warnings": list(self.warnings),
@@ -365,12 +371,134 @@ def validate_split_manifest_for_training(
         )
 
     turkish_counts: dict[str, dict[str, int]] = {}
-    for ch in _TURKISH_CRITICAL_CHARS:
-        turkish_counts[ch] = {
-            "train": train_chars.get(ch, 0),
-            "val": char_counts_by_split["val"].get(ch, 0),
-            "test": char_counts_by_split["test"].get(ch, 0),
-            "total": corpus_chars.get(ch, 0),
+    if prof_spec.script_code == "Latn":
+        for ch in _TURKISH_CRITICAL_CHARS:
+            turkish_counts[ch] = {
+                "train": train_chars.get(ch, 0),
+                "val": char_counts_by_split["val"].get(ch, 0),
+                "test": char_counts_by_split["test"].get(ch, 0),
+                "total": corpus_chars.get(ch, 0),
+            }
+
+    arabic_group_counts: dict[str, dict[str, int]] = {}
+    diacritics_dist: dict[str, Any] = {}
+    combining_audit: dict[str, Any] = {}
+    if prof_spec.script_code == "Arab":
+        from src.unicode_text.arabic_unicode import (
+            ARABIC_HAMZA_ALEF_CHARS,
+            ARABIC_HARAKAT_MARKS,
+            ARABIC_PUNCTUATION_CHARS,
+            ARABIC_TATWEEL,
+            EASTERN_ARABIC_DIGITS,
+            WESTERN_DIGITS,
+            audit_arabic_combining_sequences,
+        )
+
+        arabic_groups: dict[str, frozenset[str]] = {
+            "hamza_and_alef_variants": ARABIC_HAMZA_ALEF_CHARS,
+            "ta_marbuta_vs_ha": frozenset("ةه"),
+            "alif_maqsura_vs_ya": frozenset("ىي"),
+            "harakat_diacritics": ARABIC_HARAKAT_MARKS,
+            "tatweel": frozenset({ARABIC_TATWEEL}),
+            "eastern_arabic_digits": frozenset(EASTERN_ARABIC_DIGITS),
+            "western_digits": frozenset(WESTERN_DIGITS),
+            "arabic_punctuation": ARABIC_PUNCTUATION_CHARS,
+        }
+        for grp_name, grp_chars in arabic_groups.items():
+            tr_c = sum(char_counts_by_split["train"].get(c, 0) for c in grp_chars)
+            va_c = sum(char_counts_by_split["val"].get(c, 0) for c in grp_chars)
+            te_c = sum(char_counts_by_split["test"].get(c, 0) for c in grp_chars)
+            arabic_group_counts[grp_name] = {
+                "train": tr_c,
+                "val": va_c,
+                "test": te_c,
+                "total": tr_c + va_c + te_c,
+            }
+
+        per_split_diac: dict[str, dict[str, Any]] = {}
+        mismatch_ids: list[str] = []
+        non_nfc_lines = 0
+        shadda_before_vowel_lines = 0
+        orphaned_mark_lines = 0
+        duplicate_vowel_lines = 0
+        issue_line_ids: list[str] = []
+
+        for s_name in SPLIT_NAMES:
+            declared_counts: Counter[str] = Counter()
+            actual_harakat_lines = 0
+            actual_unvocalized_lines = 0
+            actual_tatweel_lines = 0
+            base_total = 0
+            mark_total = 0
+
+            for rec in resolved_splits[s_name]:
+                lid = str(rec.entry["line_id"])
+                txt = str(rec.entry["text_raw"])
+                d_stat = str(rec.entry.get("diacritics_status", "not_applicable"))
+                declared_counts[d_stat] += 1
+
+                audit = audit_arabic_combining_sequences(txt)
+                base_total += audit.base_letter_count
+                mark_total += audit.harakat_count
+                if audit.has_harakat:
+                    actual_harakat_lines += 1
+                else:
+                    actual_unvocalized_lines += 1
+                if audit.has_tatweel:
+                    actual_tatweel_lines += 1
+
+                if (d_stat == "absent" and audit.has_harakat) or (
+                    d_stat == "present" and not audit.has_harakat
+                ):
+                    mismatch_ids.append(lid)
+
+                if not audit.is_nfc:
+                    non_nfc_lines += 1
+                issue_kinds = {iss.kind for iss in audit.issues}
+                if "shadda_before_vowel" in issue_kinds:
+                    shadda_before_vowel_lines += 1
+                if "orphaned_combining_mark" in issue_kinds:
+                    orphaned_mark_lines += 1
+                if "duplicate_vowel_mark" in issue_kinds:
+                    duplicate_vowel_lines += 1
+                if audit.issues and len(issue_line_ids) < 20:
+                    issue_line_ids.append(lid)
+
+            per_split_diac[s_name] = {
+                "declared_status_counts": dict(sorted(declared_counts.items())),
+                "actual_harakat_lines": actual_harakat_lines,
+                "actual_unvocalized_lines": actual_unvocalized_lines,
+                "actual_tatweel_lines": actual_tatweel_lines,
+                "harakat_to_base_ratio": round(mark_total / max(1, base_total), 4),
+            }
+
+        if mismatch_ids:
+            warnings_list.append(
+                f"Diacritics metadata mismatch on {len(mismatch_ids)} line(s) "
+                f"(e.g. {mismatch_ids[:5]}): diacritics_status disagrees with observed combining marks."
+            )
+        if non_nfc_lines > 0:
+            warnings_list.append(
+                f"Found {non_nfc_lines} Arabic line(s) in non-NFC combining order "
+                f"(e.g. shadda before fatha); text_raw is kept verbatim, verify ground truth consistency."
+            )
+        if orphaned_mark_lines > 0 or duplicate_vowel_lines > 0:
+            warnings_list.append(
+                f"Found Arabic combining-mark anomalies: orphaned={orphaned_mark_lines}, "
+                f"duplicate_vowel={duplicate_vowel_lines} (sample lines: {issue_line_ids[:5]})."
+            )
+
+        diacritics_dist = {
+            "per_split": per_split_diac,
+            "metadata_mismatch_count": len(mismatch_ids),
+            "metadata_mismatch_line_ids": mismatch_ids[:20],
+        }
+        combining_audit = {
+            "non_nfc_lines": non_nfc_lines,
+            "shadda_before_vowel_lines": shadda_before_vowel_lines,
+            "orphaned_combining_mark_lines": orphaned_mark_lines,
+            "duplicate_vowel_lines": duplicate_vowel_lines,
+            "sample_issue_line_ids": issue_line_ids,
         }
 
     geometry_summary = {
@@ -413,6 +541,9 @@ def validate_split_manifest_for_training(
         geometry_summary=geometry_summary,
         excluded_records_count=len(payload.get("excluded_records", [])),
         warnings=tuple(dict.fromkeys(warnings_list)),
+        arabic_char_group_counts=arabic_group_counts,
+        diacritics_distribution=diacritics_dist,
+        unicode_combining_audit=combining_audit,
     )
     return report, resolved_splits
 
@@ -450,19 +581,66 @@ def render_dataset_validation_markdown(report: DatasetValidationReport) -> str:
         f"{sum(report.split_stats[s]['words'] for s in SPLIT_NAMES)} |"
     )
 
-    lines.extend(
-        [
-            "",
-            "## 3. Turkish-Specific Character Coverage",
-            "",
-            "| Char | Unicode | Train | Val | Test | Total |",
-            "|---|---|---:|---:|---:|---:|",
-        ]
-    )
-    for ch, cnts in report.turkish_critical_char_counts.items():
-        lines.append(
-            f"| `{ch}` | `U+{ord(ch):04X}` | {cnts['train']} | {cnts['val']} | {cnts['test']} | {cnts['total']} |"
+    if report.script_code == "Arab":
+        lines.extend(
+            [
+                "",
+                "## 3. Arabic Character Groups, Diacritic Distribution & Combining-Mark Audit",
+                "",
+                "| Character Group | Train | Val | Test | Total |",
+                "|---|---:|---:|---:|---:|",
+            ]
         )
+        for grp_name, cnts in report.arabic_char_group_counts.items():
+            lines.append(
+                f"| `{grp_name}` | {cnts['train']} | {cnts['val']} | {cnts['test']} | {cnts['total']} |"
+            )
+
+        per_split_diac = report.diacritics_distribution.get("per_split", {})
+        if per_split_diac:
+            lines.extend(
+                [
+                    "",
+                    "### Diacritics (Harakat) & Tatweel Distribution",
+                    "",
+                    "| Split | Vocalized Lines | Unvocalized Lines | Tatweel Lines | Harakat/Base Ratio | Declared Statuses |",
+                    "|---|---:|---:|---:|---:|---|",
+                ]
+            )
+            for s in SPLIT_NAMES:
+                ds = per_split_diac.get(s, {})
+                lines.append(
+                    f"| `{s}` | {ds.get('actual_harakat_lines', 0)} | {ds.get('actual_unvocalized_lines', 0)} | "
+                    f"{ds.get('actual_tatweel_lines', 0)} | {ds.get('harakat_to_base_ratio', 0.0):.4f} | "
+                    f"`{ds.get('declared_status_counts', {})}` |"
+                )
+
+        ca = report.unicode_combining_audit
+        lines.extend(
+            [
+                "",
+                "### Unicode Combining-Mark & NFC Audit",
+                f"- **Non-NFC Lines:** {ca.get('non_nfc_lines', 0)}",
+                f"- **Shadda-Before-Vowel Lines:** {ca.get('shadda_before_vowel_lines', 0)}",
+                f"- **Orphaned Combining-Mark Lines:** {ca.get('orphaned_combining_mark_lines', 0)}",
+                f"- **Duplicate Short-Vowel Lines:** {ca.get('duplicate_vowel_lines', 0)}",
+                f"- **Diacritics Metadata Mismatches:** {report.diacritics_distribution.get('metadata_mismatch_count', 0)}",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "## 3. Turkish-Specific Character Coverage",
+                "",
+                "| Char | Unicode | Train | Val | Test | Total |",
+                "|---|---|---:|---:|---:|---:|",
+            ]
+        )
+        for ch, cnts in report.turkish_critical_char_counts.items():
+            lines.append(
+                f"| `{ch}` | `U+{ord(ch):04X}` | {cnts['train']} | {cnts['val']} | {cnts['test']} | {cnts['total']} |"
+            )
 
     geom = report.geometry_summary
     lines.extend(

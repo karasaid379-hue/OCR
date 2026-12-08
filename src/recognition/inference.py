@@ -20,10 +20,11 @@ from src.layout_analysis.pipeline import segment_page_layout
 from src.model.checkpoint import LoadedCheckpoint, load_model_checkpoint
 from src.model.collate import LineBatchItem, collate_line_batch
 from src.model.decoding import GreedyCTCDecoder
-from src.model.exceptions import LinePreprocessingError
+from src.model.exceptions import LinePreprocessingError, ProfileMismatchError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_LAYOUT_TR_PATH = _REPO_ROOT / "configs" / "layout" / "tr_latin_ltr_default.json"
+_DEFAULT_LAYOUT_AR_RTL_PATH = _REPO_ROOT / "configs" / "layout" / "arabic_ottoman_rtl_conservative.json"
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,28 @@ def _default_tr_layout_config() -> LayoutConfig:
     )
 
 
+def _default_layout_config_for_profile(profile_id: str, reading_direction: str) -> LayoutConfig:
+    """Return the default P03 LayoutConfig matching the recognizer's profile direction."""
+    if reading_direction == "ltr":
+        return _default_tr_layout_config()
+    if reading_direction == "rtl":
+        if _DEFAULT_LAYOUT_AR_RTL_PATH.exists():
+            import json
+            from dataclasses import replace
+
+            payload = json.loads(_DEFAULT_LAYOUT_AR_RTL_PATH.read_text(encoding="utf-8"))
+            cfg = LayoutConfig.from_dict(payload)
+            return replace(cfg, profile_id=profile_id)
+        return LayoutConfig(
+            config_name="arabic_ottoman_rtl_conservative",
+            profile_id=profile_id,
+            reading_direction=ReadingDirection.RTL,
+        )
+    raise ProfileMismatchError(
+        f"Unsupported reading_direction {reading_direction!r} for profile '{profile_id}'."
+    )
+
+
 def recognize_page_image(
     image_path: str | Path,
     recognizer: LineRecognizer,
@@ -273,11 +296,23 @@ def recognize_page_image(
     page_id: str | None = None,
     page_index: int = 0,
 ) -> dict[str, Any]:
-    """Run end-to-end P01 ingestion -> P03 line segmentation -> P06 line recognition on a page."""
+    """Run end-to-end P01 ingestion -> P03 line segmentation -> P06/P07 line recognition on a page."""
     ingested = load_page(image_path, page_index=page_index)
     doc_id = document_id or Path(image_path).stem
     pg_id = page_id or f"{doc_id}_p{page_index + 1:02d}"
-    cfg = layout_config if layout_config is not None else _default_tr_layout_config()
+    if layout_config is None:
+        cfg = _default_layout_config_for_profile(
+            recognizer.config.profile_id,
+            recognizer.config.reading_direction,
+        )
+    else:
+        if layout_config.reading_direction.value != recognizer.config.reading_direction:
+            raise ProfileMismatchError(
+                f"LayoutConfig reading_direction={layout_config.reading_direction.value!r} "
+                f"conflicts with recognizer profile '{recognizer.config.profile_id}' "
+                f"(reading_direction={recognizer.config.reading_direction!r})."
+            )
+        cfg = layout_config
 
     layout_res = segment_page_layout(
         ingested,

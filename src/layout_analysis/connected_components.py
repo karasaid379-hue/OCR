@@ -241,6 +241,29 @@ def _is_border_artifact(comp: ConnectedComponent, page_h: int, page_w: int) -> b
     return False
 
 
+def _count_contiguous_true_runs(mask_1d: np.ndarray) -> int:
+    """Count distinct contiguous True bands in a 1D boolean mask."""
+    if mask_1d.size == 0:
+        return 0
+    transitions = int(np.count_nonzero(mask_1d[1:] & ~mask_1d[:-1]))
+    return transitions + (1 if bool(mask_1d[0]) else 0)
+
+
+def _weighted_median(values: list[float], weights: list[float]) -> float:
+    """Compute the area-weighted median so small dots/harakat do not skew glyph scale."""
+    total_w = sum(weights)
+    if total_w <= 0.0:
+        return float(np.median(values))
+    paired = sorted(zip(values, weights), key=lambda pair: pair[0])
+    half_w = 0.5 * total_w
+    cum = 0.0
+    for val, w in paired:
+        cum += w
+        if cum >= half_w:
+            return float(val)
+    return float(paired[-1][0])
+
+
 def _classify_large_component(
     comp: ConnectedComponent,
     fg_mask: np.ndarray,
@@ -257,10 +280,10 @@ def _classify_large_component(
     sub = fg_mask[b.y_min : b.y_max, b.x_min : b.x_max]
     row_sums = np.sum(sub, axis=1)
     col_sums = np.sum(sub, axis=0)
-    long_h_lines = int(np.count_nonzero(row_sums >= 0.65 * b.width))
-    long_v_lines = int(np.count_nonzero(col_sums >= 0.65 * b.height))
+    h_rule_bands = _count_contiguous_true_runs(row_sums >= 0.65 * b.width)
+    v_rule_bands = _count_contiguous_true_runs(col_sums >= 0.65 * b.height)
 
-    if comp.fill_ratio <= 0.42 and long_h_lines >= 2 and long_v_lines >= 2:
+    if comp.fill_ratio <= 0.42 and h_rule_bands >= 2 and v_rule_bands >= 2:
         return ComponentRole.TABLE_GRID
 
     if comp.fill_ratio > 0.30 or comp.area >= int(round(14.0 * body_h_med * body_w_med)):
@@ -298,17 +321,20 @@ def classify_components(
         else:
             remaining.append(comp)
 
-    # Stage 2: Estimate typical body glyph scale robustly
+    # Stage 2: Estimate typical body glyph scale robustly (area-weighted to resist dense dots/harakat)
+    max_text_comp_area = max(1.0, 0.04 * float(page_h * page_w))
     scale_candidates = [
         c
         for c in remaining
         if c.area >= config.min_body_area_px
+        and c.area < max_text_comp_area
         and config.min_body_dim_px <= c.bbox.height <= max(16.0, 0.20 * page_h)
         and c.aspect_ratio < 10.0
     ]
     if scale_candidates:
-        body_h_med = float(np.median([c.bbox.height for c in scale_candidates]))
-        body_w_med = float(np.median([c.bbox.width for c in scale_candidates]))
+        weights = [float(c.area) for c in scale_candidates]
+        body_h_med = _weighted_median([float(c.bbox.height) for c in scale_candidates], weights)
+        body_w_med = _weighted_median([float(c.bbox.width) for c in scale_candidates], weights)
     else:
         body_h_med = 14.0
         body_w_med = 12.0

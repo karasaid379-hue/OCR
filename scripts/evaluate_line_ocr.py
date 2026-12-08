@@ -116,6 +116,7 @@ def _evaluate_split_with_recipe(
                         scan_quality=str(dmeta.get("scan_quality", "unspecified")),
                         preprocessing_recipe=recipe_name,
                         measured_contrast_range=contrast,
+                        diacritics_status=str(entry.get("diacritics_status", "not_applicable")),
                     )
                 )
     return samples
@@ -278,6 +279,30 @@ def evaluate_checkpoint_on_manifest(
         err_md = output_dir / "error_analysis_report.md"
         eval_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         err_md.write_text(render_error_analysis_markdown(report), encoding="utf-8")
+        if recognizer.config.reading_direction == "rtl":
+            from src.unicode_text.rtl_display import render_rtl_html_preview
+
+            preview_records: list[dict[str, object]] = []
+            for sample, rec in zip(primary_samples, target_records):
+                item = sample.to_dict()
+                if rec.resolved_image_path.exists():
+                    try:
+                        import os
+
+                        item["crop_rel_path"] = os.path.relpath(
+                            rec.resolved_image_path, start=output_dir.resolve()
+                        ).replace("\\", "/")
+                    except ValueError:
+                        pass
+                preview_records.append(item)
+            html_path = output_dir / "rtl_predictions_preview.html"
+            html_path.write_text(
+                render_rtl_html_preview(
+                    preview_records,
+                    title=f"MIRAS OCR RTL Evaluation Preview ({recognizer.config.profile_id}, {split_name})",
+                ),
+                encoding="utf-8",
+            )
 
     return report
 

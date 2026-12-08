@@ -62,6 +62,7 @@ from src.datasets.splitter import (
     save_split_manifest,
     verify_no_split_leakage,
 )
+from src.datasets.ar_synthetic_corpus import prepare_ar_synthetic_experiment
 from src.datasets.tr_synthetic_corpus import (
     SyntheticExperimentArtifacts,
     prepare_tr_synthetic_experiment,
@@ -116,6 +117,7 @@ __all__ = [
     "hamming_distance_64",
     "load_dataset_schema",
     "load_preprocessing_recipe",
+    "prepare_ar_synthetic_experiment",
     "prepare_tr_synthetic_experiment",
     "render_dataset_validation_markdown",
     "save_split_manifest",

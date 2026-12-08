@@ -1,0 +1,26 @@
+{
+  "recipe_name": "ar_modern_line_adaptive_binarize",
+  "profile_id": "ar_modern_print",
+  "description": "Dot- and harakat-aware line-crop adaptive binarization recipe for Modern Arabic printed OCR: BT.601 grayscale + local mean adaptive threshold (no median filter or erosion).",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "adaptive_threshold",
+      "enabled": true,
+      "params": {
+        "block_size": 31,
+        "c_offset": 10.0,
+        "method": "mean",
+        "polarity": "dark_ink_on_light"
+      }
+    }
+  ]
+}

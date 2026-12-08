@@ -1,0 +1,30 @@
+{
+  "schema_version": "p07_profile_config_v1",
+  "profile_id": "ar_modern_print",
+  "language_code": "ar",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "recognition_task": "OCR",
+  "text_modality": "printed",
+  "writing_style": "modern_naskh_print",
+  "charset_policy_id": "ar_modern_print_v1",
+  "charset_path": "configs/charsets/ar_modern_print_v1.json",
+  "normalization_policy_id": "ar_standard_norm_v1",
+  "transcription_policy_id": "ar_diplomatic_v1",
+  "augmentation_policy_id": "rtl_arabic_script_printed_v1",
+  "default_page_layout_config": "configs/layout/arabic_ottoman_rtl_conservative.json",
+  "default_preprocessing_recipe": "no_preprocessing",
+  "candidate_line_preprocessing_recipes": [
+    "no_preprocessing",
+    "ar_modern_line_grayscale_contrast",
+    "ar_modern_line_adaptive_binarize"
+  ],
+  "model_template_path": "configs/models/crnn_base_v1.json",
+  "training_config_path": "configs/training/ar_modern_print_baseline_v1.json",
+  "policy_notes": [
+    "Preserve every visible haraka (diacritic) and tatweel verbatim in text_raw (ar_diplomatic_v1 default).",
+    "Keep ar_modern_print_v1 strictly isolated to Arabic script; do not mix Ottoman/Persian/Urdu or Latin letters.",
+    "Preserve input image orientation unchanged; apply RTL feature-sequence reversal inside CRNN without mirroring images.",
+    "Keep raw transcription, NFC normalized text, and diacritic-insensitive search text in separate fields."
+  ]
+}

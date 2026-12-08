@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
+import re
 from typing import Any
 
 from src.annotation.policy import derive_normalized_and_search_text
@@ -150,6 +151,19 @@ def compute_edit_alignment(
 def tokenize_words_whitespace(text: str) -> tuple[str, ...]:
     """Tokenize ``text`` into whitespace-separated words preserving attached punctuation."""
     return tuple(text.split())
+
+
+_ARABIC_DETACH_PUNCT_RE = re.compile(r"([،؛؟٪«».,:!?\'\"()\[\]\-–/])")
+
+
+def tokenize_words_arabic_punctuation_detached(text: str) -> tuple[str, ...]:
+    """Tokenize ``text`` on whitespace while separating punctuation marks into standalone tokens.
+
+    Preserves attached Arabic conjunction/article prefixes (e.g. ``والعلم``) as part of
+    the word while isolating punctuation (e.g. ``،``, ``؛``, ``؟``, ``(``, ``)``).
+    """
+    spaced = _ARABIC_DETACH_PUNCT_RE.sub(r" \1 ", text)
+    return tuple(spaced.split())
 
 
 def compute_error_rate(distance: int, ref_length: int, hyp_length: int) -> tuple[float, bool]:
@@ -349,10 +363,14 @@ class EvaluatedLineSample:
     scan_quality: str = "unspecified"
     preprocessing_recipe: str = "no_preprocessing"
     measured_contrast_range: float | None = None
+    ref_text_search: str = ""
+    pred_text_search: str = ""
+    diacritics_status: str = "not_applicable"
+    search_metrics: LineMetricResult | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize evaluated line sample."""
-        return {
+        payload: dict[str, Any] = {
             "line_id": self.line_id,
             "document_id": self.document_id,
             "source_id": self.source_id,
@@ -374,6 +392,14 @@ class EvaluatedLineSample:
             "raw_metrics": self.raw_metrics.to_dict(),
             "normalized_metrics": self.normalized_metrics.to_dict(),
         }
+        if self.search_metrics is not None or self.ref_text_search or self.pred_text_search:
+            payload["diacritics_status"] = self.diacritics_status
+            payload["ref_text_search"] = self.ref_text_search
+            payload["pred_text_search"] = self.pred_text_search
+            payload["search_metrics"] = (
+                self.search_metrics.to_dict() if self.search_metrics is not None else None
+            )
+        return payload
 
 
 def build_evaluated_line_sample(
@@ -391,20 +417,22 @@ def build_evaluated_line_sample(
     scan_quality: str = "unspecified",
     preprocessing_recipe: str = "no_preprocessing",
     measured_contrast_range: float | None = None,
+    diacritics_status: str = "not_applicable",
 ) -> EvaluatedLineSample:
-    """Create an ``EvaluatedLineSample`` computing separate raw and normalized metrics."""
-    ref_norm, _ = derive_normalized_and_search_text(
+    """Create an ``EvaluatedLineSample`` computing separate raw, normalized, and search metrics."""
+    ref_norm, ref_search = derive_normalized_and_search_text(
         ref_text_raw,
         profile_id=profile_id,
         normalization_policy_id=normalization_policy_id,
     )
-    pred_norm, _ = derive_normalized_and_search_text(
+    pred_norm, pred_search = derive_normalized_and_search_text(
         pred_text_raw,
         profile_id=profile_id,
         normalization_policy_id=normalization_policy_id,
     )
     raw_res = compute_line_metrics(ref_text_raw, pred_text_raw)
     norm_res = compute_line_metrics(ref_norm, pred_norm)
+    search_res = compute_line_metrics(ref_search, pred_search)
     return EvaluatedLineSample(
         line_id=line_id,
         document_id=document_id,
@@ -422,12 +450,18 @@ def build_evaluated_line_sample(
         scan_quality=scan_quality,
         preprocessing_recipe=preprocessing_recipe,
         measured_contrast_range=measured_contrast_range,
+        ref_text_search=ref_search,
+        pred_text_search=pred_search,
+        diacritics_status=diacritics_status,
+        search_metrics=search_res,
     )
 
 
 def _group_aggregate(
     samples: Sequence[EvaluatedLineSample],
     key_fn: Any,
+    *,
+    include_search: bool = False,
 ) -> dict[str, dict[str, Any]]:
     buckets: dict[str, list[EvaluatedLineSample]] = {}
     for s in samples:
@@ -436,10 +470,15 @@ def _group_aggregate(
     grouped: dict[str, dict[str, Any]] = {}
     for key in sorted(buckets):
         items = buckets[key]
-        grouped[key] = {
+        entry: dict[str, Any] = {
             "raw": aggregate_line_metrics(s.raw_metrics for s in items).to_dict(),
             "normalized": aggregate_line_metrics(s.normalized_metrics for s in items).to_dict(),
         }
+        if include_search:
+            entry["search_diacritic_insensitive"] = aggregate_line_metrics(
+                (s.search_metrics or s.normalized_metrics) for s in items
+            ).to_dict()
+        grouped[key] = entry
     return grouped
 
 
@@ -448,25 +487,111 @@ def evaluate_line_predictions(
     *,
     normalization_policy_id: str = "tr_latin_norm_v1",
 ) -> dict[str, Any]:
-    """Compute overall, per-document, and per-source raw and normalized metrics."""
+    """Compute overall, per-document, and per-source raw, normalized, and Arabic search metrics."""
+    is_arabic = normalization_policy_id.startswith("ar_") or normalization_policy_id.startswith("ottoman_") or any(
+        s.profile_id.startswith("ar_") or s.profile_id.startswith("ottoman_") for s in samples
+    )
     overall_raw = aggregate_line_metrics(s.raw_metrics for s in samples)
     overall_norm = aggregate_line_metrics(s.normalized_metrics for s in samples)
+
+    if not is_arabic:
+        return {
+            "metrics_definition": {
+                "cer_formula": "(substitutions + deletions + insertions) / number_of_reference_characters",
+                "wer_formula": "(word_substitutions + word_deletions + word_insertions) / number_of_reference_words",
+                "word_tokenization": "whitespace_split (punctuation attached to adjacent word token)",
+                "raw_metric_policy": "Exact diplomatic UTF-8 text_raw comparison preserving case, punctuation, diacritics, and I/İ/ı/i.",
+                "normalized_metric_policy_id": normalization_policy_id,
+                "normalized_metric_description": (
+                    "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
+                    "preserves Turkish case (I/İ/ı/i), circumflexes, and punctuation."
+                ),
+            },
+            "overall": {
+                "raw": overall_raw.to_dict(),
+                "normalized": overall_norm.to_dict(),
+            },
+            "per_document": _group_aggregate(samples, lambda s: s.document_id),
+            "per_source": _group_aggregate(samples, lambda s: s.source_id),
+        }
+
+    from src.unicode_text.arabic_unicode import normalize_arabic_alef_variants_for_search
+
+    overall_search = aggregate_line_metrics(
+        (s.search_metrics or s.normalized_metrics) for s in samples
+    )
+    alef_search_results = [
+        compute_line_metrics(
+            normalize_arabic_alef_variants_for_search(s.ref_text_search),
+            normalize_arabic_alef_variants_for_search(s.pred_text_search),
+        )
+        for s in samples
+    ]
+    overall_alef_search = aggregate_line_metrics(alef_search_results)
+
+    # Secondary punctuation-detached WER diagnostic for Arabic print lines.
+    raw_punct_word_aligns = [
+        compute_edit_alignment(
+            tokenize_words_arabic_punctuation_detached(s.ref_text_raw),
+            tokenize_words_arabic_punctuation_detached(s.pred_text_raw),
+        )
+        for s in samples
+    ]
+    search_punct_word_aligns = [
+        compute_edit_alignment(
+            tokenize_words_arabic_punctuation_detached(s.ref_text_search),
+            tokenize_words_arabic_punctuation_detached(s.pred_text_search),
+        )
+        for s in samples
+    ]
+
+    def _agg_word_only(aligns: list[EditAlignment]) -> dict[str, Any]:
+        if not aligns:
+            return {"ref_words": 0, "micro_wer": 0.0, "macro_wer": 0.0}
+        tot_ref = sum(a.ref_length for a in aligns)
+        tot_dist = sum(a.distance for a in aligns)
+        micro_w, _ = compute_error_rate(tot_dist, tot_ref, sum(a.hyp_length for a in aligns))
+        macro_w = sum(compute_error_rate(a.distance, a.ref_length, a.hyp_length)[0] for a in aligns) / len(aligns)
+        return {
+            "ref_words": tot_ref,
+            "micro_wer": round(micro_w, 6),
+            "macro_wer": round(macro_w, 6),
+        }
+
     return {
         "metrics_definition": {
             "cer_formula": "(substitutions + deletions + insertions) / number_of_reference_characters",
             "wer_formula": "(word_substitutions + word_deletions + word_insertions) / number_of_reference_words",
-            "word_tokenization": "whitespace_split (punctuation attached to adjacent word token)",
-            "raw_metric_policy": "Exact diplomatic UTF-8 text_raw comparison preserving case, punctuation, diacritics, and I/İ/ı/i.",
+            "word_tokenization": (
+                "whitespace_split (primary WER); punctuation_detached_arabic diagnostic also reported "
+                "separating Arabic/Latin punctuation marks while keeping attached prefixes (و/ال) intact."
+            ),
+            "raw_metric_policy": (
+                "Exact diplomatic UTF-8 code-point comparison on text_raw preserving harakat, tatweel, "
+                "hamza/alef variants (ء آ أ ؤ إ ئ ا), ta marbuta vs ha (ة/ه), and alif maqsura vs ya (ى/ي)."
+            ),
             "normalized_metric_policy_id": normalization_policy_id,
             "normalized_metric_description": (
                 "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
-                "preserves Turkish case (I/İ/ı/i), circumflexes, and punctuation."
+                "preserves Arabic harakat, tatweel, hamza variants, ة/ه, and ى/ي."
+            ),
+            "search_metric_description": (
+                "Separate diacritic- and tatweel-insensitive search comparison (text_search); "
+                "never overwrites text_raw or text_normalized, and preserves ة vs ه and ى vs ي."
             ),
         },
         "overall": {
             "raw": overall_raw.to_dict(),
             "normalized": overall_norm.to_dict(),
+            "search_diacritic_insensitive": overall_search.to_dict(),
         },
-        "per_document": _group_aggregate(samples, lambda s: s.document_id),
-        "per_source": _group_aggregate(samples, lambda s: s.source_id),
+        "arabic_tokenization_diagnostics": {
+            "alef_and_diacritic_insensitive_search": overall_alef_search.to_dict(),
+            "punctuation_detached_wer": {
+                "raw": _agg_word_only(raw_punct_word_aligns),
+                "search_diacritic_insensitive": _agg_word_only(search_punct_word_aligns),
+            },
+        },
+        "per_document": _group_aggregate(samples, lambda s: s.document_id, include_search=True),
+        "per_source": _group_aggregate(samples, lambda s: s.source_id, include_search=True),
     }

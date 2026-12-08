@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from typing import Any
+import unicodedata
 
 from src.annotation.policy import turkish_lower
 from src.evaluation.metrics import (
@@ -56,6 +57,43 @@ _TURKISH_CONFUSION_PAIRS: tuple[tuple[str, str, str], ...] = (
 
 _TURKISH_FOCUS_CHARS: frozenset[str] = frozenset(
     "ÇçĞğIıİiÖöŞşÜüÂâÎîÛû"
+)
+
+_ARABIC_DOT_CONFUSION_GROUPS: tuple[tuple[frozenset[str], str], ...] = (
+    (frozenset("بتثني"), "tooth_dot_confusion"),
+    (frozenset("جحخ"), "hah_group_dot_confusion"),
+    (frozenset("دذ"), "dal_thal_dot_confusion"),
+    (frozenset("رز"), "ra_zay_dot_confusion"),
+    (frozenset("سش"), "seen_sheen_dot_confusion"),
+    (frozenset("صض"), "sad_dad_dot_confusion"),
+    (frozenset("طظ"), "tah_zah_dot_confusion"),
+    (frozenset("عغ"), "ayn_ghayn_dot_confusion"),
+    (frozenset("فق"), "fa_qaf_dot_confusion"),
+    (frozenset("ةه"), "ta_marbuta_vs_ha_dot_confusion"),
+    (frozenset("ىي"), "alif_maqsura_vs_ya_dot_confusion"),
+)
+
+_ARABIC_SHAPE_CONFUSION_PAIRS: dict[tuple[str, str], str] = {
+    ("ا", "ل"): "alef_vs_lam_height_shape",
+    ("ل", "ا"): "lam_vs_alef_height_shape",
+    ("ك", "ل"): "kaf_vs_lam_shape",
+    ("ل", "ك"): "lam_vs_kaf_shape",
+    ("د", "ر"): "dal_vs_ra_curve_shape",
+    ("ر", "د"): "ra_vs_dal_curve_shape",
+    ("و", "ر"): "waw_vs_ra_loop_shape",
+    ("ر", "و"): "ra_vs_waw_loop_shape",
+    ("ع", "ء"): "ayn_vs_hamza_shape",
+    ("ء", "ع"): "hamza_vs_ayn_shape",
+    ("م", "ه"): "meem_vs_ha_loop_shape",
+    ("ه", "م"): "ha_vs_meem_loop_shape",
+    ("ب", "ي"): "ba_vs_ya_shape",
+    ("ي", "ب"): "ya_vs_ba_shape",
+    ("ن", "ر"): "nun_vs_ra_shape",
+    ("ر", "ن"): "ra_vs_nun_shape",
+}
+
+_ARABIC_FOCUS_CHARS: frozenset[str] = frozenset(
+    "ءآأؤإئاةىًٌٍَُِّْٰٕٓٔـ"
 )
 
 
@@ -196,17 +234,18 @@ def _collect_word_analysis(samples: Sequence[EvaluatedLineSample]) -> dict[str, 
 def _select_examples(
     samples: Sequence[EvaluatedLineSample],
     *,
+    is_arabic: bool = False,
     max_correct: int = 8,
     max_lowest_cer: int = 5,
     max_correct_words: int = 15,
     max_incorrect: int = 12,
 ) -> dict[str, list[dict[str, Any]]]:
+    focus_chars = _ARABIC_FOCUS_CHARS if is_arabic else _TURKISH_FOCUS_CHARS
     correct = [s for s in samples if s.raw_metrics.exact_match]
-    # Prefer correct examples that actually showcase Turkish special characters.
     correct_sorted = sorted(
         correct,
         key=lambda s: (
-            -sum(1 for ch in s.ref_text_raw if ch in _TURKISH_FOCUS_CHARS),
+            -sum(1 for ch in s.ref_text_raw if ch in focus_chars),
             -len(s.ref_text_raw),
             s.line_id,
         ),
@@ -227,7 +266,7 @@ def _select_examples(
         for word, count in sorted(
             matched_words.items(),
             key=lambda kv: (
-                -sum(1 for ch in kv[0] if ch in _TURKISH_FOCUS_CHARS),
+                -sum(1 for ch in kv[0] if ch in focus_chars),
                 -kv[1],
                 -len(kv[0]),
                 kv[0],
@@ -237,21 +276,21 @@ def _select_examples(
 
     incorrect = [s for s in samples if not s.raw_metrics.exact_match]
 
-    def _has_turkish_confusion(sample: EvaluatedLineSample) -> int:
+    def _has_focus_confusion(sample: EvaluatedLineSample) -> int:
         for op in sample.raw_metrics.char_alignment.ops:
             if op.op == EditOperationKind.SUBSTITUTION and (
-                (op.ref_token in _TURKISH_FOCUS_CHARS) or (op.hyp_token in _TURKISH_FOCUS_CHARS)
+                (op.ref_token in focus_chars) or (op.hyp_token in focus_chars)
             ):
                 return 1
         return 0
 
     incorrect_sorted = sorted(
         incorrect,
-        key=lambda s: (-_has_turkish_confusion(s), -s.raw_metrics.cer, s.line_id),
+        key=lambda s: (-_has_focus_confusion(s), -s.raw_metrics.cer, s.line_id),
     )
 
     def _fmt(s: EvaluatedLineSample) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "document_id": s.document_id,
             "source_id": s.source_id,
             "page_id": s.page_id,
@@ -264,12 +303,223 @@ def _select_examples(
             "wer": round(s.raw_metrics.wer, 6),
             "confidence": round(s.confidence, 4) if s.confidence is not None else None,
         }
+        if is_arabic:
+            payload["diacritics_status"] = s.diacritics_status
+            payload["search_cer"] = round(
+                (s.search_metrics or s.normalized_metrics).cer, 6
+            )
+            payload["search_wer"] = round(
+                (s.search_metrics or s.normalized_metrics).wer, 6
+            )
+        return payload
 
     return {
         "correct_examples": [_fmt(s) for s in correct_sorted[:max_correct]],
         "lowest_cer_examples": [_fmt(s) for s in lowest_cer_sorted[:max_lowest_cer]],
         "correct_word_examples": correct_word_items,
         "incorrect_examples": [_fmt(s) for s in incorrect_sorted[:max_incorrect]],
+    }
+
+
+def _collect_arabic_error_analysis(samples: Sequence[EvaluatedLineSample]) -> dict[str, Any]:
+    """Compute Arabic-specific dot, shape, hamza, joining-position, harakat, Bidi, and GT audit metrics."""
+    from src.unicode_text.arabic_unicode import (
+        ARABIC_HAMZA_ALEF_CHARS,
+        ARABIC_HARAKAT_MARKS,
+        ARABIC_PUNCTUATION_CHARS,
+        ARABIC_TATWEEL,
+        EASTERN_ARABIC_DIGITS,
+        WESTERN_DIGITS,
+        audit_arabic_combining_sequences,
+        compute_arabic_joining_positions,
+    )
+    import re
+
+    dot_counts: Counter[tuple[str, str, str]] = Counter()
+    shape_counts: Counter[tuple[str, str, str]] = Counter()
+    hamza_counts: Counter[tuple[str, str]] = Counter()
+    punct_num_counts: Counter[tuple[str, str, str]] = Counter()
+
+    joining_ref_counts: Counter[str] = Counter()
+    joining_err_counts: Counter[str] = Counter()
+
+    tracked_marks = sorted(ARABIC_HARAKAT_MARKS | {ARABIC_TATWEEL})
+    mark_ref: Counter[str] = Counter()
+    mark_sub: Counter[str] = Counter()
+    mark_del: Counter[str] = Counter()
+    mark_ins: Counter[str] = Counter()
+
+    non_nfc_refs = 0
+    combining_or_space_only = 0
+    diacritic_only = 0
+    base_text_errors = 0
+    exact_raw_matches = 0
+    multi_digit_lines = 0
+    multi_digit_error_lines = 0
+    lam_alif_ref_words = 0
+    lam_alif_matched_words = 0
+
+    digit_run_re = re.compile(r"[0-9٠-٩]{2,}")
+    lam_alif_re = re.compile(r"ل[اأإآ]")
+    all_digits = frozenset(EASTERN_ARABIC_DIGITS + WESTERN_DIGITS)
+
+    for sample in samples:
+        audit = audit_arabic_combining_sequences(sample.ref_text_raw)
+        if not audit.is_nfc:
+            non_nfc_refs += 1
+
+        if sample.ref_text_raw == sample.pred_text_raw:
+            exact_raw_matches += 1
+        elif sample.ref_text_normalized == sample.pred_text_normalized:
+            combining_or_space_only += 1
+        elif sample.ref_text_search == sample.pred_text_search:
+            diacritic_only += 1
+        else:
+            base_text_errors += 1
+
+        runs = digit_run_re.findall(sample.ref_text_raw)
+        if runs:
+            multi_digit_lines += 1
+            if any(run not in sample.pred_text_raw for run in runs):
+                multi_digit_error_lines += 1
+
+        for wop in sample.raw_metrics.word_alignment.ops:
+            if wop.ref_token is not None and lam_alif_re.search(wop.ref_token):
+                lam_alif_ref_words += 1
+                if wop.op == EditOperationKind.MATCH:
+                    lam_alif_matched_words += 1
+
+        join_positions = compute_arabic_joining_positions(sample.ref_text_raw)
+        ref_pos = 0
+        for op in sample.raw_metrics.char_alignment.ops:
+            if op.op == EditOperationKind.MATCH:
+                assert op.ref_token is not None
+                jp = join_positions[ref_pos] if ref_pos < len(join_positions) else None
+                if jp is not None:
+                    joining_ref_counts[jp] += 1
+                if op.ref_token in tracked_marks:
+                    mark_ref[op.ref_token] += 1
+                ref_pos += 1
+            elif op.op == EditOperationKind.SUBSTITUTION:
+                assert op.ref_token is not None and op.hyp_token is not None
+                r_ch, h_ch = op.ref_token, op.hyp_token
+                jp = join_positions[ref_pos] if ref_pos < len(join_positions) else None
+                if jp is not None:
+                    joining_ref_counts[jp] += 1
+                    joining_err_counts[jp] += 1
+                if r_ch in tracked_marks:
+                    mark_ref[r_ch] += 1
+                    mark_sub[r_ch] += 1
+
+                for grp_chars, grp_label in _ARABIC_DOT_CONFUSION_GROUPS:
+                    if r_ch in grp_chars and h_ch in grp_chars:
+                        dot_counts[(r_ch, h_ch, grp_label)] += 1
+                if (r_ch, h_ch) in _ARABIC_SHAPE_CONFUSION_PAIRS:
+                    shape_counts[(r_ch, h_ch, _ARABIC_SHAPE_CONFUSION_PAIRS[(r_ch, h_ch)])] += 1
+                if (r_ch in ARABIC_HAMZA_ALEF_CHARS or h_ch in ARABIC_HAMZA_ALEF_CHARS) and (
+                    r_ch in ARABIC_HAMZA_ALEF_CHARS | {"و", "ي"}
+                    and h_ch in ARABIC_HAMZA_ALEF_CHARS | {"و", "ي"}
+                ):
+                    hamza_counts[(r_ch, h_ch)] += 1
+                if r_ch in ARABIC_PUNCTUATION_CHARS or h_ch in ARABIC_PUNCTUATION_CHARS:
+                    punct_num_counts[(r_ch, h_ch, "punctuation")] += 1
+                elif r_ch in all_digits or h_ch in all_digits:
+                    punct_num_counts[(r_ch, h_ch, "numeral")] += 1
+                ref_pos += 1
+            elif op.op == EditOperationKind.DELETION:
+                assert op.ref_token is not None
+                jp = join_positions[ref_pos] if ref_pos < len(join_positions) else None
+                if jp is not None:
+                    joining_ref_counts[jp] += 1
+                    joining_err_counts[jp] += 1
+                if op.ref_token in tracked_marks:
+                    mark_ref[op.ref_token] += 1
+                    mark_del[op.ref_token] += 1
+                ref_pos += 1
+            elif op.op == EditOperationKind.INSERTION:
+                assert op.hyp_token is not None
+                if op.hyp_token in tracked_marks:
+                    mark_ins[op.hyp_token] += 1
+
+    joining_summary: dict[str, dict[str, Any]] = {}
+    for pos_name in ("isolated", "initial", "medial", "final"):
+        total = joining_ref_counts.get(pos_name, 0)
+        errs = joining_err_counts.get(pos_name, 0)
+        joining_summary[pos_name] = {
+            "ref_count": total,
+            "errors": errs,
+            "error_rate": round(errs / total, 6) if total > 0 else 0.0,
+        }
+
+    harakat_rows: list[dict[str, Any]] = []
+    for mk in tracked_marks:
+        tot = mark_ref.get(mk, 0)
+        sub_c = mark_sub.get(mk, 0)
+        del_c = mark_del.get(mk, 0)
+        ins_c = mark_ins.get(mk, 0)
+        if tot > 0 or ins_c > 0:
+            harakat_rows.append(
+                {
+                    "mark": mk,
+                    "codepoint": f"U+{ord(mk):04X}",
+                    "name": unicodedata.name(mk, "UNKNOWN"),
+                    "ref_count": tot,
+                    "substitutions": sub_c,
+                    "deletions": del_c,
+                    "insertions": ins_c,
+                    "error_rate": round((sub_c + del_c) / tot, 6) if tot > 0 else 0.0,
+                }
+            )
+
+    by_diacritics_status: dict[str, dict[str, Any]] = {}
+    status_buckets: dict[str, list[EvaluatedLineSample]] = defaultdict(list)
+    for s in samples:
+        status_buckets[s.diacritics_status].append(s)
+    for key in sorted(status_buckets):
+        items = status_buckets[key]
+        by_diacritics_status[key] = {
+            "raw": aggregate_line_metrics(s.raw_metrics for s in items).to_dict(),
+            "search_diacritic_insensitive": aggregate_line_metrics(
+                (s.search_metrics or s.normalized_metrics) for s in items
+            ).to_dict(),
+        }
+
+    return {
+        "dot_confusions": [
+            {"ref": r, "pred": h, "count": cnt, "category": cat}
+            for (r, h, cat), cnt in dot_counts.most_common(20)
+        ],
+        "similar_shape_confusions": [
+            {"ref": r, "pred": h, "count": cnt, "category": cat}
+            for (r, h, cat), cnt in shape_counts.most_common(20)
+        ],
+        "hamza_and_alef_confusions": [
+            {"ref": r, "pred": h, "count": cnt}
+            for (r, h), cnt in hamza_counts.most_common(20)
+        ],
+        "joining_position_error_rates": joining_summary,
+        "harakat_and_tatweel_errors": harakat_rows,
+        "by_diacritics_status": by_diacritics_status,
+        "punctuation_and_numeral_confusions": [
+            {"ref": r, "pred": h, "count": cnt, "category": cat}
+            for (r, h, cat), cnt in punct_num_counts.most_common(20)
+        ],
+        "multi_digit_bidi_diagnostics": {
+            "lines_with_multi_digit_runs": multi_digit_lines,
+            "lines_with_multi_digit_errors": multi_digit_error_lines,
+        },
+        "lam_alif_ligature_stats": {
+            "ref_words_with_lam_alif": lam_alif_ref_words,
+            "exact_matched_lam_alif_words": lam_alif_matched_words,
+        },
+        "model_vs_annotation_inconsistency": {
+            "total_lines": len(samples),
+            "exact_raw_matches": exact_raw_matches,
+            "non_nfc_reference_lines": non_nfc_refs,
+            "combining_order_or_space_only_mismatches": combining_or_space_only,
+            "diacritic_or_tatweel_only_mismatches": diacritic_only,
+            "base_text_model_errors": base_text_errors,
+        },
     }
 
 
@@ -299,12 +549,16 @@ def build_error_analysis_report(
     train_char_counts: dict[str, int] | None = None,
     normalization_policy_id: str = "tr_latin_norm_v1",
 ) -> dict[str, Any]:
-    """Build complete P06 evaluation, grouped error analysis, and root-cause attribution report."""
+    """Build complete P06/P07 evaluation, grouped error analysis, and root-cause attribution report."""
+    is_arabic = normalization_policy_id.startswith("ar_") or normalization_policy_id.startswith("ottoman_") or any(
+        s.profile_id.startswith("ar_") or s.profile_id.startswith("ottoman_") for s in samples
+    )
     core_eval = evaluate_line_predictions(samples, normalization_policy_id=normalization_policy_id)
     char_analysis = _collect_character_analysis(samples)
     word_analysis = _collect_word_analysis(samples)
-    examples = _select_examples(samples)
-    case_diag = _compute_case_insensitive_diagnostic(samples)
+    examples = _select_examples(samples, is_arabic=is_arabic)
+    arabic_analysis = _collect_arabic_error_analysis(samples) if is_arabic else None
+    case_diag = None if is_arabic else _compute_case_insensitive_diagnostic(samples)
 
     by_scan_quality = _group_metrics_raw(samples, lambda s: s.scan_quality)
     by_contrast_bucket = _group_metrics_raw(
@@ -317,7 +571,6 @@ def build_error_analysis_report(
 
     overall_raw = core_eval["overall"]["raw"]
     raw_cer = float(overall_raw["micro_cer"])
-    case_cer = float(case_diag["turkish_lowercased_metrics"]["micro_cer"])
 
     # Root-cause attribution based strictly on observed measurements.
     root_causes: dict[str, Any] = {}
@@ -340,7 +593,6 @@ def build_error_analysis_report(
             "assessment": "Evaluated on ground-truth P04 line crops (no page-level segmentation comparison provided)."
         }
 
-    # Image quality assessment: compare degraded vs clean buckets if both exist.
     degraded_cer = (
         by_scan_quality.get("degraded_low_contrast_blur", {}).get("micro_cer")
         if "degraded_low_contrast_blur" in by_scan_quality
@@ -380,13 +632,29 @@ def build_error_analysis_report(
         ),
     }
 
-    root_causes["charset_problems"] = {
-        "oov_failures": 0,
-        "assessment": (
-            "All manifest references validated 100% against tr_latin_v1 without unknown characters; "
-            f"raw vs turkish_lower micro_cer gap={max(0.0, raw_cer - case_cer):.4f}."
-        ),
-    }
+    if is_arabic:
+        search_cer = float(core_eval["overall"]["search_diacritic_insensitive"]["micro_cer"])
+        assert arabic_analysis is not None
+        mv = arabic_analysis["model_vs_annotation_inconsistency"]
+        root_causes["charset_problems"] = {
+            "oov_failures": 0,
+            "assessment": (
+                "All manifest references validated 100% against ar_modern_print_v1 without unknown characters; "
+                f"raw diacritic-sensitive vs diacritic-insensitive search micro_cer gap={max(0.0, raw_cer - search_cer):.4f}; "
+                f"non_nfc_reference_lines={mv['non_nfc_reference_lines']}, "
+                f"combining_order_or_space_only_mismatches={mv['combining_order_or_space_only_mismatches']}."
+            ),
+        }
+    else:
+        assert case_diag is not None
+        case_cer = float(case_diag["turkish_lowercased_metrics"]["micro_cer"])
+        root_causes["charset_problems"] = {
+            "oov_failures": 0,
+            "assessment": (
+                "All manifest references validated 100% against tr_latin_v1 without unknown characters; "
+                f"raw vs turkish_lower micro_cer gap={max(0.0, raw_cer - case_cer):.4f}."
+            ),
+        }
 
     root_causes["model_capacity"] = {
         "assessment": (
@@ -396,10 +664,9 @@ def build_error_analysis_report(
         ),
     }
 
-    return {
+    report: dict[str, Any] = {
         "split_name": split_name,
         "evaluation": core_eval,
-        "diagnostic_case_insensitive": case_diag,
         "grouped_raw_metrics": {
             "by_scan_quality": by_scan_quality,
             "by_measured_contrast": by_contrast_bucket,
@@ -413,6 +680,11 @@ def build_error_analysis_report(
         "page_segmentation_comparison": page_segmentation_comparison,
         "root_cause_analysis": root_causes,
     }
+    if is_arabic:
+        report["arabic_error_analysis"] = arabic_analysis
+    else:
+        report["diagnostic_case_insensitive"] = case_diag
+    return report
 
 
 def _md_metrics_table(rows: list[tuple[str, dict[str, Any]]]) -> list[str]:
@@ -433,30 +705,59 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     """Render a complete, beginner-readable Markdown evaluation & error analysis report."""
     ev = report["evaluation"]
     overall = ev["overall"]
+    ar = report.get("arabic_error_analysis")
+    is_arabic = ar is not None
+    phase_label = "Phase P07 Arabic" if is_arabic else "Phase P06"
+
     lines: list[str] = [
-        f"# MIRAS OCR Phase P06 Evaluation & Error Analysis Report (`{report['split_name']}` split)",
+        f"# MIRAS OCR {phase_label} Evaluation & Error Analysis Report (`{report['split_name']}` split)",
         "",
         "## 1. Metric Definitions & Normalization Separation",
         f"- **CER:** `{ev['metrics_definition']['cer_formula']}`",
         f"- **WER:** `{ev['metrics_definition']['wer_formula']}` (word tokenization: `{ev['metrics_definition']['word_tokenization']}`)",
         f"- **Raw Metric Policy:** {ev['metrics_definition']['raw_metric_policy']}",
         f"- **Normalized Metric Policy (`{ev['metrics_definition']['normalized_metric_policy_id']}`):** {ev['metrics_definition']['normalized_metric_description']}",
-        "",
-        "## 2. Overall Results (Raw vs. Normalized Reported Separately)",
-        "",
     ]
-    lines.extend(
-        _md_metrics_table(
+    if is_arabic and "search_metric_description" in ev["metrics_definition"]:
+        lines.append(
+            f"- **Search Metric Policy (Separate):** {ev['metrics_definition']['search_metric_description']}"
+        )
+
+    lines.extend(["", "## 2. Overall Results (Raw vs. Normalized Reported Separately)", ""])
+    if is_arabic:
+        diag_tok = ev["arabic_tokenization_diagnostics"]
+        lines.extend(
+            _md_metrics_table(
+                [
+                    ("overall_raw_diacritic_sensitive", overall["raw"]),
+                    ("overall_normalized_nfc", overall["normalized"]),
+                    ("search_diacritic_insensitive", overall["search_diacritic_insensitive"]),
+                    ("search_alef_and_diacritic_insensitive", diag_tok["alef_and_diacritic_insensitive_search"]),
+                ]
+            )
+        )
+        pdw = diag_tok["punctuation_detached_wer"]
+        lines.extend(
             [
-                ("overall_raw", overall["raw"]),
-                ("overall_normalized", overall["normalized"]),
-                (
-                    "diagnostic_turkish_lower",
-                    report["diagnostic_case_insensitive"]["turkish_lowercased_metrics"],
-                ),
+                "",
+                f"- **Punctuation-Detached Arabic WER Diagnostic:** raw_micro_wer={pdw['raw']['micro_wer']:.4f} "
+                f"(macro={pdw['raw']['macro_wer']:.4f}) | search_micro_wer={pdw['search_diacritic_insensitive']['micro_wer']:.4f} "
+                f"(macro={pdw['search_diacritic_insensitive']['macro_wer']:.4f})",
             ]
         )
-    )
+    else:
+        lines.extend(
+            _md_metrics_table(
+                [
+                    ("overall_raw", overall["raw"]),
+                    ("overall_normalized", overall["normalized"]),
+                    (
+                        "diagnostic_turkish_lower",
+                        report["diagnostic_case_insensitive"]["turkish_lowercased_metrics"],
+                    ),
+                ]
+            )
+        )
 
     lines.extend(["", "## 3. Per-Document & Per-Source Results (Raw)", ""])
     doc_rows = [(doc_id, payload["raw"]) for doc_id, payload in ev["per_document"].items()]
@@ -501,20 +802,86 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
         )
 
     char_err = report["character_errors"]
-    lines.extend(["", "## 10. Turkish-Specific & Character-Level Confusions", ""])
-    if char_err["turkish_specific_confusions"]:
+    if is_arabic:
+        assert ar is not None
+        lines.extend(["", "## 10. Arabic Error Analysis (Dots, Shapes, Hamza, Joining, Harakat, GT Audit)", ""])
+        lines.append("### Vocalization Status Breakdown (Raw vs. Diacritic-Insensitive Search)")
+        lines.append("")
+        diac_rows = [
+            (f"{status}_raw", payload["raw"])
+            for status, payload in ar["by_diacritics_status"].items()
+        ] + [
+            (f"{status}_search", payload["search_diacritic_insensitive"])
+            for status, payload in ar["by_diacritics_status"].items()
+        ]
+        if diac_rows:
+            lines.extend(_md_metrics_table(diac_rows))
+
+        lines.extend(["", "### Joining-Position Error Rates", "", "| Joining Position | Ref Count | Errors | Error Rate |", "|---|---:|---:|---:|"])
+        for jpos, jstats in ar["joining_position_error_rates"].items():
+            lines.append(
+                f"| `{jpos}` | {jstats['ref_count']} | {jstats['errors']} | {jstats['error_rate']:.2%} |"
+            )
+
+        if ar["dot_confusions"]:
+            lines.extend(["", "### Dot (*Nuqta*) Confusions", "", "| Ref | Pred | Count | Category |", "|---|---|---:|---|"])
+            for item in ar["dot_confusions"][:12]:
+                lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |")
+
+        if ar["similar_shape_confusions"]:
+            lines.extend(["", "### Similar Shape (*Rasm*) Confusions", "", "| Ref | Pred | Count | Category |", "|---|---|---:|---|"])
+            for item in ar["similar_shape_confusions"][:12]:
+                lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |")
+
+        if ar["hamza_and_alef_confusions"]:
+            lines.extend(["", "### Hamza & Alef Variant Confusions", "", "| Ref | Pred | Count |", "|---|---|---:|"])
+            for item in ar["hamza_and_alef_confusions"][:12]:
+                lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} |")
+
+        if ar["harakat_and_tatweel_errors"]:
+            lines.extend(["", "### Harakat & Tatweel Error Breakdown", "", "| Mark | Code Point | Name | Ref | Sub | Del | Ins | Error Rate |", "|---|---|---|---:|---:|---:|---:|---:|"])
+            for row in ar["harakat_and_tatweel_errors"]:
+                lines.append(
+                    f"| `{row['mark']}` | `{row['codepoint']}` | {row['name']} | {row['ref_count']} | "
+                    f"{row['substitutions']} | {row['deletions']} | {row['insertions']} | {row['error_rate']:.2%} |"
+                )
+
+        if ar["punctuation_and_numeral_confusions"]:
+            lines.extend(["", "### Punctuation & Numeral Confusions", "", "| Ref | Pred | Count | Category |", "|---|---|---:|---|"])
+            for item in ar["punctuation_and_numeral_confusions"][:12]:
+                lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |")
+
+        mv = ar["model_vs_annotation_inconsistency"]
+        mb = ar["multi_digit_bidi_diagnostics"]
+        la = ar["lam_alif_ligature_stats"]
         lines.extend(
             [
-                "| Reference | Predicted | Count | Category |",
-                "|---|---|---:|---|",
+                "",
+                "### Model Errors vs. Ground-Truth / Annotation Inconsistencies",
+                f"- **Exact Raw Matches:** {mv['exact_raw_matches']}/{mv['total_lines']}",
+                f"- **Non-NFC Reference Lines:** {mv['non_nfc_reference_lines']}",
+                f"- **Combining-Order / Whitespace-Only Mismatches (`NFC(ref) == NFC(pred)`):** {mv['combining_order_or_space_only_mismatches']}",
+                f"- **Diacritic / Tatweel-Only Mismatches (`text_search` matches):** {mv['diacritic_or_tatweel_only_mismatches']}",
+                f"- **Base-Text Model Errors (`text_search` differs):** {mv['base_text_model_errors']}",
+                f"- **Multi-Digit Bidi Runs:** {mb['lines_with_multi_digit_errors']}/{mb['lines_with_multi_digit_runs']} lines with multi-digit errors",
+                f"- **Lam-Alif Ligature Words Matched:** {la['exact_matched_lam_alif_words']}/{la['ref_words_with_lam_alif']}",
             ]
         )
-        for item in char_err["turkish_specific_confusions"]:
-            lines.append(
-                f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |"
-            )
     else:
-        lines.append("_Zero Turkish-specific character substitution confusions observed on this split._")
+        lines.extend(["", "## 10. Turkish-Specific & Character-Level Confusions", ""])
+        if char_err["turkish_specific_confusions"]:
+            lines.extend(
+                [
+                    "| Reference | Predicted | Count | Category |",
+                    "|---|---|---:|---|",
+                ]
+            )
+            for item in char_err["turkish_specific_confusions"]:
+                lines.append(
+                    f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |"
+                )
+        else:
+            lines.append("_Zero Turkish-specific character substitution confusions observed on this split._")
 
     lines.extend(["", "### Top Character Substitutions, Deletions & Insertions", ""])
     if char_err["top_substitutions"]:
@@ -567,16 +934,26 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     if len(ex["correct_examples"]) < 5 and ex.get("lowest_cer_examples"):
         lines.extend(["", "### Lowest-CER Partially Correct Line Predictions", ""])
         for item in ex["lowest_cer_examples"]:
+            extra = (
+                f", search_CER={item['search_cer']:.4f}"
+                if "search_cer" in item
+                else ""
+            )
             lines.extend(
                 [
-                    f"- `{item['document_id']}/{item['line_id']}` ({item['font_style']}, {item['scan_quality']}, CER={item['cer']:.4f}):",
+                    f"- `{item['document_id']}/{item['line_id']}` ({item['font_style']}, {item['scan_quality']}, CER={item['cer']:.4f}{extra}):",
                     f"  - REF : `{item['ref_text_raw']}`",
                     f"  - PRED: `{item['pred_text_raw']}`",
                 ]
             )
 
     if ex.get("correct_word_examples"):
-        lines.extend(["", "### Correctly Recognized Turkish Words (Exact Word Matches)", ""])
+        word_hdr = (
+            "### Correctly Recognized Arabic Words (Exact Word Matches)"
+            if is_arabic
+            else "### Correctly Recognized Turkish Words (Exact Word Matches)"
+        )
+        lines.extend(["", word_hdr, ""])
         lines.append(
             "- " + ", ".join(f"`{w['word']}` ({w['count']}x)" for w in ex["correct_word_examples"])
         )
@@ -584,9 +961,14 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     lines.extend(["", "### Incorrect Predictions", ""])
     if ex["incorrect_examples"]:
         for item in ex["incorrect_examples"]:
+            extra = (
+                f", search_CER={item['search_cer']:.4f}"
+                if "search_cer" in item
+                else ""
+            )
             lines.extend(
                 [
-                    f"- `{item['document_id']}/{item['line_id']}` ({item['font_style']}, {item['scan_quality']}, CER={item['cer']:.4f}):",
+                    f"- `{item['document_id']}/{item['line_id']}` ({item['font_style']}, {item['scan_quality']}, CER={item['cer']:.4f}{extra}):",
                     f"  - REF : `{item['ref_text_raw']}`",
                     f"  - PRED: `{item['pred_text_raw']}`",
                 ]

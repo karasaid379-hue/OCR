@@ -19,6 +19,7 @@ from src.evaluation.metrics import (
     compute_error_rate,
     compute_line_metrics,
     evaluate_line_predictions,
+    tokenize_words_arabic_punctuation_detached,
     tokenize_words_whitespace,
 )
 
@@ -37,5 +38,6 @@ __all__ = [
     "compute_line_metrics",
     "evaluate_line_predictions",
     "render_error_analysis_markdown",
+    "tokenize_words_arabic_punctuation_detached",
     "tokenize_words_whitespace",
 ]
