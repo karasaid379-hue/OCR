@@ -2,7 +2,7 @@
 
 An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
 
-> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)**, and **Phase P05 (Custom CRNN + BiLSTM + CTC Model Architecture, `src/model/`)** are complete. Full profile training (P06+) has not been started yet.
+> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)**, **Phase P05 (Custom CRNN + BiLSTM + CTC Model Architecture, `src/model/`)**, and **Phase P06 (`tr_latin_print` Baseline Training, Inference & Evaluation Pipeline, `src/training/`, `src/recognition/`, `src/evaluation/`)** are complete (validated on a small 12-document synthetic Turkish GPU experiment; real archival scan benchmarks pending approved corpus acquisition). Arabic/Ottoman training (P07+) has not been started yet.
 
 ## Supported Profiles (Planned Architecture)
 
@@ -26,6 +26,7 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 - [docs/p03_layout_segmentation.md](docs/p03_layout_segmentation.md) — Phase P03 layout analysis, diacritic-safe line segmentation, reading order, and beginner guide
 - [docs/p04_data_governance_and_annotation.md](docs/p04_data_governance_and_annotation.md) — Phase P04 source registry, local annotation tool, leakage-safe splitting, and augmentation policy
 - [docs/p05_crnn_architecture.md](docs/p05_crnn_architecture.md) — Phase P05 custom CRNN + BiLSTM + CTC architecture, RTL ordering, vocabularies, and beginner guide
+- [docs/p06_tr_latin_ocr_baseline.md](docs/p06_tr_latin_ocr_baseline.md) — Phase P06 `tr_latin_print` training, validation/test isolation, CER/WER math, error analysis, and beginner guide
 - [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, and `SPECIAL_TOKENS_V1` specification
 - [project_profiles.yaml](project_profiles.yaml) & [SOURCE_REGISTRY_TEMPLATE.csv](SOURCE_REGISTRY_TEMPLATE.csv) — Profile definitions and source/license registry template
 - [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
@@ -44,5 +45,10 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 .\.venv\Scripts\python.exe scripts\run_annotation_tool.py --self-test
 .\.venv\Scripts\python.exe scripts\build_dataset_splits.py --self-test
 .\.venv\Scripts\python.exe scripts\smoke_crnn_model.py --self-test
+.\.venv\Scripts\python.exe scripts\prepare_tr_synthetic_experiment.py --self-test
+.\.venv\Scripts\python.exe scripts\validate_dataset_manifest.py --self-test
+.\.venv\Scripts\python.exe scripts\train_line_ocr.py --self-test
+.\.venv\Scripts\python.exe scripts\predict_line_ocr.py --self-test
+.\.venv\Scripts\python.exe scripts\evaluate_line_ocr.py --self-test
 .\.venv\Scripts\python.exe -m pytest -v
 ```

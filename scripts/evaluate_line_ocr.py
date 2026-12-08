@@ -1,0 +1,373 @@
+"""Evaluation CLI computing held-out CER/WER, recipe comparisons, and error analysis (P06)."""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+import torch
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from src.datasets.line_dataset import (  # noqa: E402
+    ManifestLineDataset,
+    _load_crop_uint8_array,
+    build_manifest_dataloader,
+    load_preprocessing_recipe,
+)
+from src.datasets.tr_synthetic_corpus import prepare_tr_synthetic_experiment  # noqa: E402
+from src.datasets.validation import ResolvedLineRecord, validate_split_manifest_for_training  # noqa: E402
+from src.evaluation import (  # noqa: E402
+    EvaluatedLineSample,
+    aggregate_line_metrics,
+    build_error_analysis_report,
+    build_evaluated_line_sample,
+    compute_line_metrics,
+    render_error_analysis_markdown,
+)
+from src.model import CRNNRecognizer, save_model_checkpoint  # noqa: E402
+from src.model.charset import CharacterSet  # noqa: E402
+from src.model.config import DEFAULT_MODELS_DIR, CRNNModelConfig  # noqa: E402
+from src.recognition import LineRecognizer, recognize_page_image  # noqa: E402
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _resolve_device(requested: str) -> torch.device:
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if requested == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested via --device cuda, but torch.cuda.is_available() is False.")
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def _measure_contrast_range(tensor_chw: torch.Tensor, width: int) -> float:
+    valid = tensor_chw[:, :, :width]
+    # Tensor is standardized in [-1.0, +1.0]; convert span back to [0, 255] intensity range.
+    span = float((valid.max() - valid.min()).item()) * 127.5
+    return span
+
+
+def _evaluate_split_with_recipe(
+    *,
+    recognizer: LineRecognizer,
+    records: tuple[ResolvedLineRecord, ...],
+    split_name: str,
+    recipe_name: str,
+    doc_metadata: dict[str, dict[str, str]],
+    batch_size: int = 16,
+) -> list[EvaluatedLineSample]:
+    prep = load_preprocessing_recipe(recipe_name)
+    ds = ManifestLineDataset(
+        split_name=split_name,  # type: ignore[arg-type]
+        records=records,
+        charset=recognizer.charset,
+        model_config=recognizer.config,
+        preprocessing_pipeline=prep,
+        augmentor=None,
+        disallow_width_clamping=True,
+    )
+    loader = build_manifest_dataloader(ds, batch_size=batch_size, shuffle=False, num_workers=0)
+
+    samples: list[EvaluatedLineSample] = []
+    rec_idx = 0
+    recognizer.model.eval()
+    with torch.no_grad():
+        for batch in loader:
+            out = recognizer.model(
+                batch.images.to(device=recognizer.device),
+                image_widths=batch.image_widths.to(device=recognizer.device),
+                profile_id=recognizer.config.profile_id,
+            )
+            decoded = recognizer.decoder.decode_batch(out, profile_id=recognizer.config.profile_id)
+            assert batch.texts_raw is not None
+            for b_i, (ref_raw, dec) in enumerate(zip(batch.texts_raw, decoded)):
+                rec = records[rec_idx]
+                rec_idx += 1
+                entry = rec.entry
+                dmeta = doc_metadata.get(entry["document_id"], {})
+                contrast = _measure_contrast_range(
+                    batch.images[b_i], int(batch.image_widths[b_i].item())
+                )
+                samples.append(
+                    build_evaluated_line_sample(
+                        line_id=entry["line_id"],
+                        document_id=entry["document_id"],
+                        source_id=entry["source_id"],
+                        page_id=entry["page_id"],
+                        profile_id=entry["profile_id"],
+                        ref_text_raw=ref_raw,
+                        pred_text_raw=dec.text_raw,
+                        normalization_policy_id=recognizer.profile_spec.normalization_policy_id,
+                        confidence=dec.mean_confidence,
+                        font_style=str(dmeta.get("font_style", "unspecified")),
+                        scan_quality=str(dmeta.get("scan_quality", "unspecified")),
+                        preprocessing_recipe=recipe_name,
+                        measured_contrast_range=contrast,
+                    )
+                )
+    return samples
+
+
+def _compare_page_segmentation(
+    *,
+    recognizer: LineRecognizer,
+    split_records: tuple[ResolvedLineRecord, ...],
+    data_root: Path | None,
+    manifest_dir: Path,
+) -> dict[str, object] | None:
+    if not split_records:
+        return None
+    first_page_id = split_records[0].entry["page_id"]
+    page_records = sorted(
+        (r for r in split_records if r.entry["page_id"] == first_page_id),
+        key=lambda r: r.entry["order_index"],
+    )
+    page_rel = page_records[0].entry["page_image_rel_path"]
+    candidates = [
+        ((data_root or manifest_dir) / page_rel).resolve(),
+        (manifest_dir / page_rel).resolve(),
+        (manifest_dir.parent / page_rel).resolve(),
+    ]
+    page_path = next((c for c in candidates if c.exists()), None)
+    if page_path is None:
+        return None
+
+    page_res = recognize_page_image(
+        page_path,
+        recognizer,
+        document_id=page_records[0].entry["document_id"],
+        page_id=first_page_id,
+        page_index=int(page_records[0].entry.get("page_index", 0)),
+    )
+    gt_lines = [r.entry["text_raw"] for r in page_records]
+    seg_lines = [ln["text_raw"] for ln in page_res["lines"]]
+
+    gt_joined = "\n".join(gt_lines)
+    seg_joined = "\n".join(seg_lines)
+    e2e_metrics = compute_line_metrics(gt_joined, seg_joined)
+
+    # Oracle crop predictions for the same page (closes file handles cleanly on Windows)
+    oracle_arrays = [_load_crop_uint8_array(r) for r in page_records]
+    oracle_preds = recognizer.predict_batch(oracle_arrays)
+    oracle_joined = "\n".join(p.text_raw for p in oracle_preds)
+    oracle_metrics = compute_line_metrics(gt_joined, oracle_joined)
+
+    return {
+        "page_id": first_page_id,
+        "page_path": str(page_path),
+        "gt_line_count": len(gt_lines),
+        "segmented_line_count": len(seg_lines),
+        "line_count_delta": len(seg_lines) - len(gt_lines),
+        "oracle_crop_cer": round(oracle_metrics.cer, 6),
+        "oracle_crop_wer": round(oracle_metrics.wer, 6),
+        "end_to_end_page_cer": round(e2e_metrics.cer, 6),
+        "end_to_end_page_wer": round(e2e_metrics.wer, 6),
+    }
+
+
+def evaluate_checkpoint_on_manifest(
+    *,
+    checkpoint_path: Path,
+    manifest_path: Path,
+    data_root: Path | None,
+    document_metadata_path: Path | None,
+    split_name: str,
+    primary_recipe: str,
+    compare_recipes: list[str],
+    device: torch.device,
+    output_dir: Path | None,
+    allow_page_split: bool = False,
+) -> dict[str, object]:
+    """Run full CER/WER evaluation, recipe ablation, and error analysis on a manifest split."""
+    recognizer = LineRecognizer.from_checkpoint(
+        checkpoint_path,
+        device=device,
+        expected_profile_id=None,
+        preprocessing_recipe=primary_recipe,
+    )
+    val_report, splits = validate_split_manifest_for_training(
+        manifest_path,
+        data_root=data_root,
+        expected_profile_id=recognizer.config.profile_id,
+        charset=recognizer.charset,
+        model_config=recognizer.config,
+        require_document_split=not allow_page_split,
+    )
+
+    doc_metadata: dict[str, dict[str, str]] = {}
+    if document_metadata_path is not None and document_metadata_path.exists():
+        raw_meta = json.loads(document_metadata_path.read_text(encoding="utf-8"))
+        doc_metadata = dict(raw_meta.get("documents", raw_meta))
+
+    target_records = splits[split_name]
+    primary_samples = _evaluate_split_with_recipe(
+        recognizer=recognizer,
+        records=target_records,
+        split_name=split_name,
+        recipe_name=primary_recipe,
+        doc_metadata=doc_metadata,
+    )
+
+    recipes_to_compare = list(dict.fromkeys([primary_recipe, *compare_recipes]))
+    recipe_comparison: dict[str, dict[str, object]] = {}
+    for recipe in recipes_to_compare:
+        if recipe == primary_recipe:
+            r_samples = primary_samples
+        else:
+            r_samples = _evaluate_split_with_recipe(
+                recognizer=recognizer,
+                records=target_records,
+                split_name=split_name,
+                recipe_name=recipe,
+                doc_metadata=doc_metadata,
+            )
+        recipe_comparison[recipe] = {
+            "raw": aggregate_line_metrics(s.raw_metrics for s in r_samples).to_dict(),
+            "normalized": aggregate_line_metrics(s.normalized_metrics for s in r_samples).to_dict(),
+        }
+
+    train_char_counts: Counter[str] = Counter()
+    for rec in splits["train"]:
+        train_char_counts.update(rec.entry["text_raw"])
+
+    seg_comp = _compare_page_segmentation(
+        recognizer=recognizer,
+        split_records=target_records,
+        data_root=data_root,
+        manifest_dir=manifest_path.resolve().parent,
+    )
+
+    report = build_error_analysis_report(
+        primary_samples,
+        split_name=split_name,
+        preprocessing_comparison=recipe_comparison,
+        page_segmentation_comparison=seg_comp,
+        dataset_summary=val_report.split_stats,
+        train_char_counts=dict(train_char_counts),
+        normalization_policy_id=recognizer.profile_spec.normalization_policy_id,
+    )
+    report["provenance"] = {
+        "checkpoint_path": str(checkpoint_path.resolve()),
+        "manifest_path": str(manifest_path.resolve()),
+        "manifest_content_sha256": val_report.manifest_content_sha256,
+        "dataset_version": val_report.dataset_version,
+        "profile_id": recognizer.config.profile_id,
+        "model_version": recognizer.config.model_version,
+        "charset_version": recognizer.charset.charset_version,
+        "primary_preprocessing_recipe": primary_recipe,
+        "pretrained_ocr_weights_used": False,
+    }
+    report["per_line_predictions"] = [s.to_dict() for s in primary_samples]
+
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        eval_json = output_dir / "evaluation_report.json"
+        err_md = output_dir / "error_analysis_report.md"
+        eval_json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        err_md.write_text(render_error_analysis_markdown(report), encoding="utf-8")
+
+    return report
+
+
+def run_self_test() -> int:
+    """Evaluate a tiny random checkpoint against a temp synthetic Turkish manifest."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        exp_dir = tmp_dir / "exp"
+        art = prepare_tr_synthetic_experiment(
+            exp_dir, num_documents=4, pages_per_document=1, lines_per_page=4, seed=42
+        )
+        charset = CharacterSet.for_profile("tr_latin_print")
+        mcfg = CRNNModelConfig.from_template_and_charset(
+            DEFAULT_MODELS_DIR / "crnn_tiny_smoke_v1.json", charset
+        )
+        model = CRNNRecognizer(mcfg)
+        ckpt = tmp_dir / "tiny.pt"
+        save_model_checkpoint(ckpt, model=model, charset=charset)
+
+        rep_dir = tmp_dir / "reports"
+        report = evaluate_checkpoint_on_manifest(
+            checkpoint_path=ckpt,
+            manifest_path=art.manifest_path,
+            data_root=exp_dir,
+            document_metadata_path=art.document_metadata_path,
+            split_name="test",
+            primary_recipe="no_preprocessing",
+            compare_recipes=["no_preprocessing", "tr_latin_line_clean"],
+            device=torch.device("cpu"),
+            output_dir=rep_dir,
+        )
+        assert (rep_dir / "evaluation_report.json").exists()
+        assert (rep_dir / "error_analysis_report.md").exists()
+        assert report["evaluation"]["overall"]["raw"]["line_count"] > 0
+    print("[PASS] Phase P06 evaluation CLI self-test passed.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = argparse.ArgumentParser(description="Evaluate a P06 checkpoint and produce CER/WER error analysis.")
+    parser.add_argument("--checkpoint", type=Path, help="Path to trained .pt checkpoint.")
+    parser.add_argument("--manifest", type=Path, help="Path to p04_dataset_split_manifest_v1 JSON.")
+    parser.add_argument("--data-root", type=Path, default=None, help="Base directory for manifest relative paths.")
+    parser.add_argument("--document-metadata", type=Path, default=None, help="Optional document metadata JSON.")
+    parser.add_argument("--split", choices=("val", "test"), default="test", help="Split to evaluate.")
+    parser.add_argument("--preprocessing-recipe", type=str, default="no_preprocessing")
+    parser.add_argument(
+        "--compare-recipes",
+        nargs="*",
+        default=[],
+        help="Optional preprocessing recipes to compare side-by-side.",
+    )
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--output-dir", type=Path, default=Path("outputs/p06_reports"))
+    parser.add_argument("--allow-page-split", action="store_true")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in self-test and exit.")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.checkpoint or not args.manifest:
+        parser.error("--checkpoint and --manifest are required unless --self-test is passed.")
+
+    device = _resolve_device(args.device)
+    report = evaluate_checkpoint_on_manifest(
+        checkpoint_path=args.checkpoint,
+        manifest_path=args.manifest,
+        data_root=args.data_root,
+        document_metadata_path=args.document_metadata,
+        split_name=args.split,
+        primary_recipe=args.preprocessing_recipe,
+        compare_recipes=list(args.compare_recipes),
+        device=device,
+        output_dir=args.output_dir,
+        allow_page_split=args.allow_page_split,
+    )
+    raw_m = report["evaluation"]["overall"]["raw"]  # type: ignore[index]
+    norm_m = report["evaluation"]["overall"]["normalized"]  # type: ignore[index]
+    print(
+        f"[DONE] Evaluated split='{args.split}' | lines={raw_m['line_count']} | "
+        f"raw_CER={raw_m['micro_cer']:.4f} raw_WER={raw_m['micro_wer']:.4f} "
+        f"exact={raw_m['exact_line_match_rate']:.2%} | "
+        f"norm_CER={norm_m['micro_cer']:.4f} norm_WER={norm_m['micro_wer']:.4f}"
+    )
+    print(f"Reports saved under: {args.output_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

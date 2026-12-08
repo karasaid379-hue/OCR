@@ -28,6 +28,12 @@ from src.datasets.hashing import (
     find_near_duplicate_pairs,
     hamming_distance_64,
 )
+from src.datasets.line_dataset import (
+    DEFAULT_PREPROCESSING_DIR,
+    ManifestLineDataset,
+    build_manifest_dataloader,
+    load_preprocessing_recipe,
+)
 from src.datasets.profiles import (
     DEFAULT_PROFILES_PATH,
     ProfileRegistry,
@@ -56,6 +62,16 @@ from src.datasets.splitter import (
     save_split_manifest,
     verify_no_split_leakage,
 )
+from src.datasets.tr_synthetic_corpus import (
+    SyntheticExperimentArtifacts,
+    prepare_tr_synthetic_experiment,
+)
+from src.datasets.validation import (
+    DatasetValidationReport,
+    ResolvedLineRecord,
+    render_dataset_validation_markdown,
+    validate_split_manifest_for_training,
+)
 
 __all__ = [
     "AccessControlPolicy",
@@ -63,25 +79,30 @@ __all__ = [
     "AugmentationPolicyError",
     "AugmentationResult",
     "DEFAULT_AUGMENTATION_DIR",
+    "DEFAULT_PREPROCESSING_DIR",
     "DEFAULT_PROFILES_PATH",
     "DEFAULT_SOURCE_REGISTRY_PATH",
     "DatasetGovernanceError",
     "DatasetLeakageError",
     "DatasetSchemaValidationError",
+    "DatasetValidationReport",
     "EXPECTED_CSV_COLUMNS",
     "EligibilityDecision",
     "InsufficientSplitClustersError",
     "LicenseGovernanceError",
     "LicenseStatus",
+    "ManifestLineDataset",
     "PermittedUse",
     "ProfileRegistry",
     "ProfileSpec",
     "ProfileValidationError",
+    "ResolvedLineRecord",
     "SPLIT_NAMES",
     "SourceRecord",
     "SourceRegistry",
     "SourceRegistryValidationError",
     "SplitConfig",
+    "SyntheticExperimentArtifacts",
     "TrainingAugmentor",
     "apply_contrast_brightness",
     "apply_mild_gaussian_blur",
@@ -89,13 +110,18 @@ __all__ = [
     "apply_small_rotation",
     "apply_subtle_perspective",
     "build_leakage_safe_split_manifest",
+    "build_manifest_dataloader",
     "compute_page_dhash",
     "find_near_duplicate_pairs",
     "hamming_distance_64",
     "load_dataset_schema",
+    "load_preprocessing_recipe",
+    "prepare_tr_synthetic_experiment",
+    "render_dataset_validation_markdown",
     "save_split_manifest",
     "validate_dataset_split_manifest",
     "validate_document_record",
     "validate_source_record",
+    "validate_split_manifest_for_training",
     "verify_no_split_leakage",
 ]

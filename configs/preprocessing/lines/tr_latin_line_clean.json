@@ -1,0 +1,24 @@
+{
+  "recipe_name": "tr_latin_line_clean",
+  "profile_id": "tr_latin_print",
+  "description": "Line-crop preprocessing recipe for Modern Turkish printed OCR: BT.601 grayscale + 3x3 median filter (no full-page deskew on cropped lines).",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "median_filter",
+      "enabled": true,
+      "params": {
+        "kernel_size": 3,
+        "border_mode": "reflect"
+      }
+    }
+  ]
+}
