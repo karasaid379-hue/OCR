@@ -372,6 +372,7 @@ class EvaluatedLineSample:
     damage_level: str = "unspecified"
     diacritic_density: float | None = None
     diacritic_density_bucket: str = "not_applicable"
+    orthographic_pointing_regime: str = "unspecified"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize evaluated line sample."""
@@ -405,7 +406,7 @@ class EvaluatedLineSample:
                 self.search_metrics.to_dict() if self.search_metrics is not None else None
             )
         if (
-            self.profile_id == "ar_historical_print"
+            self.profile_id in ("ar_historical_print", "ottoman_print")
             or self.printing_period != "unspecified"
             or self.damage_level != "unspecified"
             or self.diacritic_density is not None
@@ -415,6 +416,8 @@ class EvaluatedLineSample:
             payload["damage_level"] = self.damage_level
             payload["diacritic_density"] = self.diacritic_density
             payload["diacritic_density_bucket"] = self.diacritic_density_bucket
+        if self.profile_id == "ottoman_print" or self.orthographic_pointing_regime != "unspecified":
+            payload["orthographic_pointing_regime"] = self.orthographic_pointing_regime
         return payload
 
 
@@ -437,6 +440,7 @@ def build_evaluated_line_sample(
     printing_period: str = "unspecified",
     printing_region: str = "unspecified",
     damage_level: str = "unspecified",
+    orthographic_pointing_regime: str = "unspecified",
 ) -> EvaluatedLineSample:
     """Create an ``EvaluatedLineSample`` computing separate raw, normalized, and search metrics."""
     ref_norm, ref_search = derive_normalized_and_search_text(
@@ -490,6 +494,7 @@ def build_evaluated_line_sample(
         damage_level=damage_level,
         diacritic_density=diac_density,
         diacritic_density_bucket=diac_bucket,
+        orthographic_pointing_regime=orthographic_pointing_regime,
     )
 
 
@@ -553,11 +558,15 @@ def evaluate_line_predictions(
 
     from src.unicode_text.arabic_unicode import (
         fold_historical_arabic_archaic_letters_for_search,
+        fold_ottoman_variants_for_search,
         normalize_arabic_alef_variants_for_search,
     )
 
     is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
         s.profile_id == "ar_historical_print" for s in samples
+    )
+    is_ottoman_print = normalization_policy_id == "ottoman_norm_v1" or any(
+        s.profile_id == "ottoman_print" for s in samples
     )
 
     overall_search = aggregate_line_metrics(
@@ -588,6 +597,19 @@ def evaluate_line_predictions(
         else []
     )
     overall_hist_folded = aggregate_line_metrics(hist_folded_results) if is_historical_arabic else None
+
+    ottoman_folded_results = (
+        [
+            compute_line_metrics(
+                fold_ottoman_variants_for_search(s.ref_text_search),
+                fold_ottoman_variants_for_search(s.pred_text_search),
+            )
+            for s in samples
+        ]
+        if is_ottoman_print
+        else []
+    )
+    overall_ottoman_folded = aggregate_line_metrics(ottoman_folded_results) if is_ottoman_print else None
 
     # Secondary punctuation-detached WER diagnostic for Arabic print lines.
     raw_punct_word_aligns = [
@@ -627,22 +649,38 @@ def evaluate_line_predictions(
     }
     if overall_hist_folded is not None:
         arabic_tok_diag["search_historical_archaic_folded"] = overall_hist_folded.to_dict()
+    if overall_ottoman_folded is not None:
+        arabic_tok_diag["search_ottoman_canonical_folded"] = overall_ottoman_folded.to_dict()
 
-    raw_policy_desc = (
-        "Exact diplomatic UTF-8 code-point comparison on text_raw preserving archaic/Maghrebi "
-        "letters (ٮ ٯ ڢ ڧ), rubric stars (٭), superscript alef (ٰ), harakat, tatweel, "
-        "hamza/alef variants, ة/ه, ى/ي, and unexpanded classical abbreviations."
-        if is_historical_arabic
-        else "Exact diplomatic UTF-8 code-point comparison on text_raw preserving harakat, tatweel, "
-        "hamza/alef variants (ء آ أ ؤ إ ئ ا), ta marbuta vs ha (ة/ه), and alif maqsura vs ya (ى/ي)."
-    )
-    norm_policy_desc = (
-        "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
-        "preserves archaic/Maghrebi letters (ٮ ٯ ڢ ڧ), ٭, ٰ, harakat, tatweel, ة/ه, ى/ي, and abbreviations."
-        if is_historical_arabic
-        else "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
-        "preserves Arabic harakat, tatweel, hamza variants, ة/ه, and ى/ي."
-    )
+    if is_ottoman_print:
+        raw_policy_desc = (
+            "Exact diplomatic Ottoman-script UTF-8 code-point comparison on text_raw preserving "
+            "Ottoman/Persian letters (پ چ ژ گ ڭ ک ی ۀ ہ ھ), kef/ye/he-izafet forms (ك vs ک, "
+            "ی vs ي vs ى, ه vs ة vs ۀ vs هٔ), harakat, tatweel, rubric stars (٭), and numerals."
+        )
+        norm_policy_desc = (
+            "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; preserves "
+            "Ottoman/Persian letters, kef/ye/he-izafet distinctions, harakat, tatweel, and numerals."
+        )
+    elif is_historical_arabic:
+        raw_policy_desc = (
+            "Exact diplomatic UTF-8 code-point comparison on text_raw preserving archaic/Maghrebi "
+            "letters (ٮ ٯ ڢ ڧ), rubric stars (٭), superscript alef (ٰ), harakat, tatweel, "
+            "hamza/alef variants, ة/ه, ى/ي, and unexpanded classical abbreviations."
+        )
+        norm_policy_desc = (
+            "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
+            "preserves archaic/Maghrebi letters (ٮ ٯ ڢ ڧ), ٭, ٰ, harakat, tatweel, ة/ه, ى/ي, and abbreviations."
+        )
+    else:
+        raw_policy_desc = (
+            "Exact diplomatic UTF-8 code-point comparison on text_raw preserving harakat, tatweel, "
+            "hamza/alef variants (ء آ أ ؤ إ ئ ا), ta marbuta vs ha (ة/ه), and alif maqsura vs ya (ى/ي)."
+        )
+        norm_policy_desc = (
+            "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs; "
+            "preserves Arabic harakat, tatweel, hamza variants, ة/ه, and ى/ي."
+        )
 
     return {
         "metrics_definition": {

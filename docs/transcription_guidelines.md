@@ -89,3 +89,37 @@ Historical printed Arabic books (19th- and early-20th-century Bulaq/Beirut movab
    - `text_normalized` (`ar_historical_norm_v1`): Unicode `NFC` + collapsed horizontal ASCII whitespace **only**; preserves `ٮ ٯ ڢ ڧ ٭ ٰ`, *tatweel*, *harakat*, *hamza* variants, `ة/ه`, `ى/ي`, and abbreviations.
    - `text_search`: Strips *harakat* and *tatweel* only.
    - `text_search_historical_folded` (opt-in historical search helper): Folds unambiguous `ڢ -> ف`, `ڧ/ٯ -> ق`, and `أ/إ/آ -> ا` for modern keyword retrieval while **never** guessing 5-way-ambiguous `ٮ` (`U+066E`) and **never** collapsing `ة/ه` or `ى/ي`.
+
+---
+
+## 6. Phase P09 Addendum — Ottoman Turkish Printed OCR (`ottoman_diplomatic_v1`)
+
+Ottoman Turkish printed (*matbu*) books, official gazettes, legal compendia, and periodicals (18th–early 20th century movable-type *hurûfât* and stone *taş baskı* lithographs) follow **diplomatic Ottoman-script transcription** (`ottoman_diplomatic_v1`). A domain-knowledgeable Ottoman Turkish reviewer must sign off on any real archival corpus before training.
+
+### 6.1. Fundamental Task Boundaries (`OCR` $\neq$ `Transliteration` $\neq$ `Modernization`)
+
+1. **Logical Ottoman-Script Unicode Output Only:**
+   - `text_raw` **must** contain Ottoman Arabic-derived script (`script_code="Arab"`, logical RTL reading order).
+   - **Never** output modern Turkish Latin transliteration/romanization (e.g., *Mekteb-i Sultânî*) in `text_raw`, `text_normalized`, or `text_search`. Latin transliteration belongs strictly to an optional downstream NLP/scholarly layer.
+   - **Never** modernize historical Ottoman vocabulary, morphology, or orthography, and **never** ask the OCR model or post-processor to hallucinate unseen letters from modern Turkish context.
+
+### 6.2. Diplomatic Preservation Rules (`text_raw`)
+
+1. **Ottoman & Persian Letter Inventory (`ottoman_arabic_print_v1`, v1.1.0):**
+   - Preserve `پ` (`U+067E`), `چ` (`U+0686`), `ژ` (`U+0698`), `گ` (`U+06AF`), `ڭ` (`U+06AD`), `ک` (`U+06A9`), `ی` (`U+06CC`), `ۀ` (`U+06C0`), `ہ` (`U+06C1`), and `ھ` (`U+06BE`) verbatim when printed.
+   - **Pointed vs. Unpointed *Kef* (`ك`/`ک` vs. `گ`/`ڭ`):** Classical Ottoman *matbu* often prints unpointed `ك`/`ک` for `/k/`, `/g/`, `/ŋ/` (*sağır kef*), and `/j/`, whereas late-Ottoman reform/lexicographic editions explicitly cast `گ` and `ڭ`. Transcribe **only what is visibly printed** (`orthographic_pointing_regime` recorded per document); never retroactively insert or delete `گ`/`ڭ`.
+2. **Typographic Variants & Unicode `NFC` Traps:**
+   - Preserve edition-specific `ك` (`U+0643`) vs. `ک` (`U+06A9`), dotless `ی` (`U+06CC`) vs. dotted `ي` (`U+064A`) vs. *elif-i maksûre* `ى` (`U+0649`), and *güzel he* `ه` (`U+0647`) vs. *ta marbûta* `ة` (`U+0629`) verbatim in `text_raw` and `text_normalized`.
+   - **Izâfet *Hemze* (`ۀ` vs. `هٔ`) and `ہ + ٔ` Warning:** Precomposed `ۀ` (`U+06C0`) and `هٔ` (`U+0647 + U+0654`) both remain distinct under Unicode `NFC` and are both valid in `ottoman_arabic_print_v1`. **Do not** combine `ہ` (`U+06C1`) with combining hamza above (`U+0654`), because Unicode `NFC` merges `\u06c1\u0654` into `ۂ` (`U+06C2`), which is outside the Ottoman *matbu* vocabulary.
+3. **Diacritics, Marks, Abbreviations & Numerals:**
+   - Preserve visible adverbial *tenvin* (`مثلاً`, `خصوصاً`, `تماماً`), *izâfet kesresi* (`دولتِ علیه`), *şedde*, superscript *alef* (`ٰ` `U+0670`, e.g., `معنٰی`, `دعوٰی`), *tatweel* (`ـ` `U+0640`), five-pointed footnote/section rubric stars (`٭` `U+066D`), and classical abbreviations (`الخ`, `اهـ`, `ج`, `ص`, `نومرو`) verbatim.
+   - Preserve numeral script verbatim as printed (`٠-٩` Eastern Arabic-Indic, `۰-۹` Extended Arabic-Indic, or `0-9` Western digits).
+4. **Language Mixtures (*Elsine-i Selâse*), Marginalia & Damage:**
+   - Record document-level language mixtures (Turkish–Arabic–Persian vocabulary, inline Arabic quotations, or French/Latin loan terms) in `language_mixture_note` inside `p09_ottoman_print_document_metadata_v1`.
+   - **Never** merge Ottoman *matbu* lines into `ar_modern_print` or `ar_historical_print`, and **never** merge handwritten reader marginalia (`ottoman_handwritten` / `stream="marginalia"`) into `ottoman_print` primary/footnote training lines.
+   - Mark damaged/obscured spans strictly with `SPECIAL_TOKENS_V1` (`[[ILLEGIBLE]]`, `[[UNCERTAIN:<candidate>]]`, `[[LACUNA]]`, `[[STRIKE:<text>]]`, `[[SYMBOL]]`); `SplitConfig(exclude_special_token_lines=True)` keeps them in archival ground truth while excluding them from CTC targets.
+5. **Non-Destructive Derived Fields (`ottoman_norm_v1` vs. Search Variants):**
+   - `text_raw`: Verbatim diplomatic UTF-8 Ottoman-script transcription.
+   - `text_normalized` (`ottoman_norm_v1`): Unicode `NFC` + collapsed horizontal ASCII whitespace **only**; preserves `پ چ ژ گ ڭ`, `ك/ک`, `ی/ي/ى`, `ه/ة/ۀ/هٔ`, *harakat*, *tatweel*, `٭`, and numerals.
+   - `text_search`: Strips *harakat*, combining hamza marks, and *tatweel* only.
+   - `text_search_ottoman_canonical_folded` (opt-in Ottoman search helper): Folds cross-edition typographic code points (`ک->ك`, `ی->ي`, `ۀ/ہ/ھ->ه`, `أ/إ/آ->ا`) for retrieval while **never** folding `پ چ ژ گ ڭ`, `ة/ه`, or `ى/ي`.

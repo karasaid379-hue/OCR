@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         "--document-metadata",
         type=Path,
         default=None,
-        help="Optional historical document metadata JSON (p08_historical_document_metadata_v1).",
+        help="Optional historical/Ottoman document metadata JSON (p08_historical_document_metadata_v1 or p09_ottoman_print_document_metadata_v1).",
     )
     parser.add_argument(
         "--allow-page-split",

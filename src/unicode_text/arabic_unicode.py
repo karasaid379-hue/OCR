@@ -48,12 +48,19 @@ ARABIC_HISTORICAL_RUBRIC_SYMBOLS: frozenset[str] = frozenset("٭")
 # Absence of these characters does NOT prove a document is Arabic (language must come from metadata).
 ARABIC_SCRIPT_NON_ARABIC_INDICATOR_CHARS: frozenset[str] = frozenset("پچژگڭکیہٹڈڑے")
 
-# Standard + historical Arabic letter joining classes (Unicode ArabicShaping.txt).
-ARABIC_DUAL_JOINING: frozenset[str] = frozenset("بتثجحخسشصضطظعغفقكلمنهيئٮٯڢڧ")
-ARABIC_RIGHT_JOINING: frozenset[str] = frozenset("اأإآدذرزوؤةى")
+# Ottoman Turkish / Persian letters and orthographic variant families (P09).
+OTTOMAN_PERSIAN_SPECIFIC_LETTERS: frozenset[str] = frozenset("پچژگڭکیۀہھ")
+OTTOMAN_KEF_FAMILY: frozenset[str] = frozenset("كکگڭ")
+OTTOMAN_YE_FAMILY: frozenset[str] = frozenset("یيى")
+OTTOMAN_HE_IZAFET_FAMILY: frozenset[str] = frozenset("هةۀہھ")
+
+# Standard + historical Arabic + Ottoman/Persian letter joining classes (Unicode ArabicShaping.txt).
+ARABIC_DUAL_JOINING: frozenset[str] = frozenset("بتثجحخسشصضطظعغفقكلمنهيئٮٯڢڧپچکگڭیہھ")
+ARABIC_RIGHT_JOINING: frozenset[str] = frozenset("اأإآدذرزوؤةىژۀ")
 ARABIC_NON_JOINING: frozenset[str] = frozenset("ء")
 
 EASTERN_ARABIC_DIGITS: str = "٠١٢٣٤٥٦٧٨٩"
+EXTENDED_ARABIC_INDIC_DIGITS: str = "۰۱۲۳۴۵۶۷۸۹"
 WESTERN_DIGITS: str = "0123456789"
 
 ARABIC_PUNCTUATION_CHARS: frozenset[str] = frozenset(
@@ -76,8 +83,25 @@ _HISTORICAL_ARCHAIC_SEARCH_MAP: dict[int, str] = str.maketrans(
         "ٯ": "ق",
     }
 )
-_EASTERN_TO_WESTERN_TRANS = str.maketrans(EASTERN_ARABIC_DIGITS, WESTERN_DIGITS)
-_WESTERN_TO_EASTERN_TRANS = str.maketrans(WESTERN_DIGITS, EASTERN_ARABIC_DIGITS)
+_EASTERN_TO_WESTERN_TRANS = str.maketrans(
+    EASTERN_ARABIC_DIGITS + EXTENDED_ARABIC_INDIC_DIGITS,
+    WESTERN_DIGITS + WESTERN_DIGITS,
+)
+_WESTERN_TO_EASTERN_TRANS = str.maketrans(
+    WESTERN_DIGITS + EXTENDED_ARABIC_INDIC_DIGITS,
+    EASTERN_ARABIC_DIGITS + EASTERN_ARABIC_DIGITS,
+)
+# Opt-in search-only folding for cross-edition Ottoman typographic code-point variants.
+# Preserves phonemic Ottoman letters (پ چ ژ گ ڭ), ta marbuta vs ha (ة/ه), and alif maksura vs ya (ى/ي).
+_OTTOMAN_CANONICAL_SEARCH_MAP: dict[int, str] = str.maketrans(
+    {
+        "ک": "ك",
+        "ی": "ي",
+        "ۀ": "ه",
+        "ہ": "ه",
+        "ھ": "ه",
+    }
+)
 
 
 def _classify_joining_type(ch: str) -> str:
@@ -105,12 +129,16 @@ def _classify_role(ch: str) -> str:
         return "historical_arabic_letter"
     if ch in ARABIC_HISTORICAL_RUBRIC_SYMBOLS:
         return "historical_rubric_symbol"
+    if ch in OTTOMAN_PERSIAN_SPECIFIC_LETTERS:
+        return "ottoman_persian_letter"
     if ch in ARABIC_HAMZA_ALEF_CHARS:
         return "hamza_or_alef_letter"
     if ch in ARABIC_DUAL_JOINING or ch in ARABIC_RIGHT_JOINING:
         return "arabic_letter"
     if ch in EASTERN_ARABIC_DIGITS:
         return "eastern_arabic_digit"
+    if ch in EXTENDED_ARABIC_INDIC_DIGITS:
+        return "extended_arabic_indic_digit"
     if ch in WESTERN_DIGITS:
         return "western_digit"
     if ch in ARABIC_PUNCTUATION_CHARS:
@@ -229,6 +257,25 @@ class HistoricalArabicTextForms:
             "text_normalized": self.text_normalized,
             "text_search_diacritic_insensitive": self.text_search_diacritic_insensitive,
             "text_search_historical_folded": self.text_search_historical_folded,
+        }
+
+
+@dataclass(frozen=True)
+class OttomanTextForms:
+    """Separated diplomatic raw, NFC normalized, and opt-in Ottoman search representations."""
+
+    text_raw: str
+    text_normalized: str
+    text_search_diacritic_insensitive: str
+    text_search_ottoman_canonical_folded: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Serialize all separated Ottoman Turkish text representations."""
+        return {
+            "text_raw": self.text_raw,
+            "text_normalized": self.text_normalized,
+            "text_search_diacritic_insensitive": self.text_search_diacritic_insensitive,
+            "text_search_ottoman_canonical_folded": self.text_search_ottoman_canonical_folded,
         }
 
 
@@ -562,4 +609,31 @@ def build_historical_arabic_search_variants(text_raw: str) -> HistoricalArabicTe
         text_normalized=text_norm,
         text_search_diacritic_insensitive=text_search,
         text_search_historical_folded=folded_full,
+    )
+
+
+def fold_ottoman_variants_for_search(text: str) -> str:
+    """Opt-in search-only folding of Ottoman typographic variants (``ک->ك``, ``ی->ي``, ``ۀ/ہ/ھ->ه``, ``أ/إ/آ->ا``).
+
+    Never mutates ``text_raw`` or ``text_normalized``; preserves phonemic Ottoman letters
+    (``پ چ ژ گ ڭ``), ``ة/ه``, and ``ى/ي``.
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str; got {type(text).__name__}.")
+    return normalize_arabic_alef_variants_for_search(text.translate(_OTTOMAN_CANONICAL_SEARCH_MAP))
+
+
+def build_ottoman_search_variants(text_raw: str) -> OttomanTextForms:
+    """Build diplomatic ``text_normalized`` and opt-in Ottoman search fields without altering ``text_raw``."""
+    text_norm, text_search = derive_normalized_and_search_text(
+        text_raw,
+        profile_id="ottoman_print",
+        normalization_policy_id="ottoman_norm_v1",
+    )
+    folded = fold_ottoman_variants_for_search(text_search)
+    return OttomanTextForms(
+        text_raw=text_raw,
+        text_normalized=text_norm,
+        text_search_diacritic_insensitive=text_search,
+        text_search_ottoman_canonical_folded=folded,
     )

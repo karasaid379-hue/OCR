@@ -76,6 +76,7 @@ class DatasetValidationReport:
     diacritics_distribution: dict[str, Any] = field(default_factory=dict)
     unicode_combining_audit: dict[str, Any] = field(default_factory=dict)
     historical_metadata_summary: dict[str, Any] = field(default_factory=dict)
+    ottoman_metadata_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize validation report to a JSON-compatible dictionary."""
@@ -111,6 +112,7 @@ class DatasetValidationReport:
             "diacritics_distribution": self.diacritics_distribution,
             "unicode_combining_audit": self.unicode_combining_audit,
             "historical_metadata_summary": self.historical_metadata_summary,
+            "ottoman_metadata_summary": self.ottoman_metadata_summary,
             "geometry_summary": self.geometry_summary,
             "excluded_records_count": self.excluded_records_count,
             "warnings": list(self.warnings),
@@ -395,6 +397,11 @@ def validate_split_manifest_for_training(
             ARABIC_PUNCTUATION_CHARS,
             ARABIC_TATWEEL,
             EASTERN_ARABIC_DIGITS,
+            EXTENDED_ARABIC_INDIC_DIGITS,
+            OTTOMAN_HE_IZAFET_FAMILY,
+            OTTOMAN_KEF_FAMILY,
+            OTTOMAN_PERSIAN_SPECIFIC_LETTERS,
+            OTTOMAN_YE_FAMILY,
             WESTERN_DIGITS,
             audit_arabic_combining_sequences,
         )
@@ -415,6 +422,13 @@ def validate_split_manifest_for_training(
             )
             arabic_groups["superscript_alef"] = frozenset({"\u0670"})
             arabic_groups["historical_rubric_star"] = ARABIC_HISTORICAL_RUBRIC_SYMBOLS
+        elif canonical_profile == "ottoman_print":
+            arabic_groups["ottoman_persian_specific_letters"] = OTTOMAN_PERSIAN_SPECIFIC_LETTERS
+            arabic_groups["ottoman_kef_family"] = OTTOMAN_KEF_FAMILY
+            arabic_groups["ottoman_ye_family"] = OTTOMAN_YE_FAMILY
+            arabic_groups["ottoman_he_and_izafet_family"] = OTTOMAN_HE_IZAFET_FAMILY
+            arabic_groups["extended_arabic_indic_digits"] = frozenset(EXTENDED_ARABIC_INDIC_DIGITS)
+            arabic_groups["ottoman_rubric_star"] = ARABIC_HISTORICAL_RUBRIC_SYMBOLS
         for grp_name, grp_chars in arabic_groups.items():
             tr_c = sum(char_counts_by_split["train"].get(c, 0) for c in grp_chars)
             va_c = sum(char_counts_by_split["val"].get(c, 0) for c in grp_chars)
@@ -525,6 +539,19 @@ def validate_split_manifest_for_training(
         )
         historical_summary = summarize_historical_metadata(hist_records)
 
+    ottoman_summary: dict[str, Any] = {}
+    if canonical_profile == "ottoman_print" and document_metadata_path is not None:
+        from src.datasets.ottoman_audit import (
+            load_and_validate_ottoman_document_metadata,
+            summarize_ottoman_metadata,
+        )
+
+        ota_records = load_and_validate_ottoman_document_metadata(
+            document_metadata_path,
+            manifest_document_ids=all_docs,
+        )
+        ottoman_summary = summarize_ottoman_metadata(ota_records)
+
     geometry_summary = {
         "orig_height_min": min(all_orig_heights) if all_orig_heights else 0,
         "orig_height_max": max(all_orig_heights) if all_orig_heights else 0,
@@ -569,6 +596,7 @@ def validate_split_manifest_for_training(
         diacritics_distribution=diacritics_dist,
         unicode_combining_audit=combining_audit,
         historical_metadata_summary=historical_summary,
+        ottoman_metadata_summary=ottoman_summary,
     )
     return report, resolved_splits
 
@@ -680,6 +708,24 @@ def render_dataset_validation_markdown(report: DatasetValidationReport) -> str:
                 f"- **Print Technologies:** `{hm.get('by_print_technology', {})}`",
                 f"- **Damage Levels:** `{hm.get('by_damage_level', {})}`",
                 f"- **Policy Approval Statuses:** `{hm.get('by_policy_approval_status', {})}`",
+            ]
+        )
+
+    if report.ottoman_metadata_summary:
+        om = report.ottoman_metadata_summary
+        lines.extend(
+            [
+                "",
+                "### Ottoman Turkish Printed (Matbu) Provenance & Orthography Coverage",
+                f"- **Validated Ottoman Documents:** {om.get('document_count', 0)}",
+                f"- **Printing Periods:** `{om.get('by_printing_period', {})}`",
+                f"- **Publications / Works:** `{om.get('by_publication_or_work', {})}`",
+                f"- **Printing Regions:** `{om.get('by_printing_region', {})}`",
+                f"- **Typefaces / Print Styles:** `{om.get('by_typeface_or_print_style', {})}`",
+                f"- **Print Technologies:** `{om.get('by_print_technology', {})}`",
+                f"- **Orthographic Pointing Regimes:** `{om.get('by_orthographic_pointing_regime', {})}`",
+                f"- **Damage Levels:** `{om.get('by_damage_level', {})}`",
+                f"- **Policy Approval Statuses:** `{om.get('by_policy_approval_status', {})}`",
             ]
         )
 

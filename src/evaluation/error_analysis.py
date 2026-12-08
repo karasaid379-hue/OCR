@@ -60,17 +60,18 @@ _TURKISH_FOCUS_CHARS: frozenset[str] = frozenset(
 )
 
 _ARABIC_DOT_CONFUSION_GROUPS: tuple[tuple[frozenset[str], str], ...] = (
-    (frozenset("بتثنيٮ"), "tooth_dot_confusion"),
-    (frozenset("جحخ"), "hah_group_dot_confusion"),
+    (frozenset("بپتثنيٮ"), "tooth_dot_confusion"),
+    (frozenset("جچحخ"), "hah_group_dot_confusion"),
     (frozenset("دذ"), "dal_thal_dot_confusion"),
-    (frozenset("رز"), "ra_zay_dot_confusion"),
+    (frozenset("رزژ"), "ra_zay_dot_confusion"),
     (frozenset("سش"), "seen_sheen_dot_confusion"),
     (frozenset("صض"), "sad_dad_dot_confusion"),
     (frozenset("طظ"), "tah_zah_dot_confusion"),
     (frozenset("عغ"), "ayn_ghayn_dot_confusion"),
     (frozenset("فقٯڢڧ"), "fa_qaf_dot_confusion"),
-    (frozenset("ةه"), "ta_marbuta_vs_ha_dot_confusion"),
-    (frozenset("ىي"), "alif_maqsura_vs_ya_dot_confusion"),
+    (frozenset("كکگڭ"), "kef_group_dot_or_stroke_confusion"),
+    (frozenset("ةهۀہھ"), "ta_marbuta_vs_ha_dot_confusion"),
+    (frozenset("ىيی"), "alif_maqsura_vs_ya_dot_confusion"),
 )
 
 _ARABIC_SHAPE_CONFUSION_PAIRS: dict[tuple[str, str], str] = {
@@ -93,7 +94,7 @@ _ARABIC_SHAPE_CONFUSION_PAIRS: dict[tuple[str, str], str] = {
 }
 
 _ARABIC_FOCUS_CHARS: frozenset[str] = frozenset(
-    "ءآأؤإئاةىٮٯڢڧًٌٍَُِّْٰٕٓٔـ٭"
+    "ءآأؤإئاةىٮٯڢڧپچژگڭکیۀہھًٌٍَُِّْٰٕٓٔـ٭"
 )
 
 
@@ -329,6 +330,7 @@ def _collect_arabic_error_analysis(samples: Sequence[EvaluatedLineSample]) -> di
         ARABIC_PUNCTUATION_CHARS,
         ARABIC_TATWEEL,
         EASTERN_ARABIC_DIGITS,
+        EXTENDED_ARABIC_INDIC_DIGITS,
         WESTERN_DIGITS,
         audit_arabic_combining_sequences,
         compute_arabic_joining_positions,
@@ -359,9 +361,9 @@ def _collect_arabic_error_analysis(samples: Sequence[EvaluatedLineSample]) -> di
     lam_alif_ref_words = 0
     lam_alif_matched_words = 0
 
-    digit_run_re = re.compile(r"[0-9٠-٩]{2,}")
+    digit_run_re = re.compile(r"[0-9٠-٩۰-۹]{2,}")
     lam_alif_re = re.compile(r"ل[اأإآ]")
-    all_digits = frozenset(EASTERN_ARABIC_DIGITS + WESTERN_DIGITS)
+    all_digits = frozenset(EASTERN_ARABIC_DIGITS + EXTENDED_ARABIC_INDIC_DIGITS + WESTERN_DIGITS)
 
     for sample in samples:
         audit = audit_arabic_combining_sequences(sample.ref_text_raw)
@@ -556,6 +558,9 @@ def build_error_analysis_report(
     is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
         s.profile_id == "ar_historical_print" for s in samples
     )
+    is_ottoman_print = normalization_policy_id == "ottoman_norm_v1" or any(
+        s.profile_id == "ottoman_print" for s in samples
+    )
     core_eval = evaluate_line_predictions(samples, normalization_policy_id=normalization_policy_id)
     char_analysis = _collect_character_analysis(samples)
     word_analysis = _collect_word_analysis(samples)
@@ -572,17 +577,28 @@ def build_error_analysis_report(
         samples, lambda s: _line_length_bucket(len(s.ref_text_raw))
     )
     by_printing_period = (
-        _group_metrics_raw(samples, lambda s: s.printing_period) if is_historical_arabic else {}
+        _group_metrics_raw(samples, lambda s: s.printing_period)
+        if (is_historical_arabic or is_ottoman_print)
+        else {}
     )
     by_printing_region = (
-        _group_metrics_raw(samples, lambda s: s.printing_region) if is_historical_arabic else {}
+        _group_metrics_raw(samples, lambda s: s.printing_region)
+        if (is_historical_arabic or is_ottoman_print)
+        else {}
     )
     by_damage_level = (
-        _group_metrics_raw(samples, lambda s: s.damage_level) if is_historical_arabic else {}
+        _group_metrics_raw(samples, lambda s: s.damage_level)
+        if (is_historical_arabic or is_ottoman_print)
+        else {}
     )
     by_diacritic_density = (
         _group_metrics_raw(samples, lambda s: s.diacritic_density_bucket)
-        if is_historical_arabic
+        if (is_historical_arabic or is_ottoman_print)
+        else {}
+    )
+    by_pointing_regime = (
+        _group_metrics_raw(samples, lambda s: s.orthographic_pointing_regime)
+        if is_ottoman_print
         else {}
     )
 
@@ -653,7 +669,12 @@ def build_error_analysis_report(
         search_cer = float(core_eval["overall"]["search_diacritic_insensitive"]["micro_cer"])
         assert arabic_analysis is not None
         mv = arabic_analysis["model_vs_annotation_inconsistency"]
-        charset_name = "ar_historical_print_v1" if is_historical_arabic else "ar_modern_print_v1"
+        if is_ottoman_print:
+            charset_name = "ottoman_arabic_print_v1"
+        elif is_historical_arabic:
+            charset_name = "ar_historical_print_v1"
+        else:
+            charset_name = "ar_modern_print_v1"
         root_causes["charset_problems"] = {
             "oov_failures": 0,
             "assessment": (
@@ -689,15 +710,18 @@ def build_error_analysis_report(
         "by_line_length": by_line_length,
         "by_preprocessing_recipe": preprocessing_comparison or {},
     }
-    if is_historical_arabic:
+    if is_historical_arabic or is_ottoman_print:
         grouped_metrics["by_printing_period"] = by_printing_period
         grouped_metrics["by_printing_region"] = by_printing_region
         grouped_metrics["by_damage_level"] = by_damage_level
         grouped_metrics["by_diacritic_density"] = by_diacritic_density
+    if is_ottoman_print:
+        grouped_metrics["by_orthographic_pointing_regime"] = by_pointing_regime
 
     report: dict[str, Any] = {
         "split_name": split_name,
         "is_historical_arabic": is_historical_arabic,
+        "is_ottoman_print": is_ottoman_print,
         "evaluation": core_eval,
         "grouped_raw_metrics": grouped_metrics,
         "character_errors": char_analysis,
@@ -714,6 +738,14 @@ def build_error_analysis_report(
         from src.evaluation.historical_comparison import build_historical_error_gallery
 
         report["historical_error_gallery"] = build_historical_error_gallery(samples)
+    if is_ottoman_print:
+        from src.evaluation.ottoman_analysis import (
+            build_ottoman_error_gallery,
+            collect_ottoman_specialist_confusions,
+        )
+
+        report["ottoman_specialist_analysis"] = collect_ottoman_specialist_confusions(samples)
+        report["ottoman_error_gallery"] = build_ottoman_error_gallery(samples)
     return report
 
 
@@ -738,7 +770,10 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     ar = report.get("arabic_error_analysis")
     is_arabic = ar is not None
     is_historical_arabic = bool(report.get("is_historical_arabic"))
-    if is_historical_arabic:
+    is_ottoman_print = bool(report.get("is_ottoman_print"))
+    if is_ottoman_print:
+        phase_label = "Phase P09 Ottoman Turkish Printed (Matbu)"
+    elif is_historical_arabic:
         phase_label = "Phase P08 Historical Arabic"
     elif is_arabic:
         phase_label = "Phase P07 Arabic"
@@ -771,6 +806,10 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
         if "search_historical_archaic_folded" in diag_tok:
             overall_rows.append(
                 ("search_historical_archaic_folded", diag_tok["search_historical_archaic_folded"])
+            )
+        if "search_ottoman_canonical_folded" in diag_tok:
+            overall_rows.append(
+                ("search_ottoman_canonical_folded", diag_tok["search_ottoman_canonical_folded"])
             )
         lines.extend(_md_metrics_table(overall_rows))
         pdw = diag_tok["punctuation_detached_wer"]
@@ -817,13 +856,18 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
         else:
             lines.append("_No samples in this grouping._")
 
-    if is_historical_arabic:
-        for title, key in (
+    if is_historical_arabic or is_ottoman_print:
+        strat_sections = [
             ("7A. Error Breakdown by Printing Period", "by_printing_period"),
             ("7B. Error Breakdown by Printing Region", "by_printing_region"),
             ("7C. Error Breakdown by Damage Level", "by_damage_level"),
             ("7D. Error Breakdown by Diacritic Density", "by_diacritic_density"),
-        ):
+        ]
+        if is_ottoman_print:
+            strat_sections.append(
+                ("7E. Error Breakdown by Orthographic Pointing Regime", "by_orthographic_pointing_regime")
+            )
+        for title, key in strat_sections:
             lines.extend(["", f"## {title}", ""])
             rows = list(grouped.get(key, {}).items())
             if rows:
@@ -831,11 +875,47 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
             else:
                 lines.append("_No samples in this grouping._")
 
-        gallery = report.get("historical_error_gallery")
+        gallery = report.get("historical_error_gallery") or report.get("ottoman_error_gallery")
         if gallery:
-            lines.extend(["", "## 7E. Policy-Consulted Historical Error Gallery Summary", ""])
+            gal_title = (
+                "7F. Policy-Consulted Ottoman Error Gallery Summary"
+                if is_ottoman_print
+                else "7E. Policy-Consulted Historical Error Gallery Summary"
+            )
+            lines.extend(["", f"## {gal_title}", ""])
             for cat, cnt in gallery.get("category_counts", {}).items():
                 lines.append(f"- `{cat}`: {cnt}")
+
+    ota_spec = report.get("ottoman_specialist_analysis")
+    if is_ottoman_print and ota_spec:
+        lines.extend(["", "## 7G. Ottoman Specialist Confusion Audit", ""])
+        lines.append(
+            f"- **Latin Transliteration Leakage Lines:** {ota_spec.get('latin_transliteration_leakage_lines', 0)}"
+        )
+        if ota_spec.get("ottoman_specific_char_stats"):
+            lines.extend(
+                [
+                    "",
+                    "| Ottoman Char | Code Point | Ref Count | Errors | Error Rate |",
+                    "|---|---|---:|---:|---:|",
+                ]
+            )
+            for row in ota_spec["ottoman_specific_char_stats"]:
+                lines.append(
+                    f"| `{row['char']}` | `{row['codepoint']}` | {row['ref_count']} | {row['errors']} | {row['error_rate']:.2%} |"
+                )
+        for sec_label, sec_key in (
+            ("Persian/Ottoman 3-Dot Confusions (`پ چ ژ ڭ`)", "persian_ottoman_three_dot_confusions"),
+            ("Kef Family Confusions (`ك ک گ ڭ`)", "kef_family_confusions"),
+            ("Ye & Alif Maqsura Confusions (`ی ي ى`)", "ye_and_alif_maqsura_confusions"),
+            ("He, Ta Marbuta & Izafet Confusions (`ه ة ۀ ہ ھ`)", "he_ta_marbuta_and_izafet_confusions"),
+            ("Turkish Harmony Consonant Confusions (`ط/ت`, `ص/س`, `ق/ك`)", "turkish_harmony_consonant_confusions"),
+        ):
+            items = ota_spec.get(sec_key, [])
+            if items:
+                lines.extend(["", f"### {sec_label}", "", "| Ref | Pred | Count | Category |", "|---|---|---:|---|"])
+                for item in items[:10]:
+                    lines.append(f"| `{item['ref']}` | `{item['pred']}` | {item['count']} | `{item['category']}` |")
 
     if grouped.get("by_preprocessing_recipe"):
         lines.extend(["", "## 8. Preprocessing Profile Comparison (Raw Metrics)", ""])
@@ -1005,11 +1085,12 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
             )
 
     if ex.get("correct_word_examples"):
-        word_hdr = (
-            "### Correctly Recognized Arabic Words (Exact Word Matches)"
-            if is_arabic
-            else "### Correctly Recognized Turkish Words (Exact Word Matches)"
-        )
+        if is_ottoman_print:
+            word_hdr = "### Correctly Recognized Ottoman Words (Exact Word Matches)"
+        elif is_arabic:
+            word_hdr = "### Correctly Recognized Arabic Words (Exact Word Matches)"
+        else:
+            word_hdr = "### Correctly Recognized Turkish Words (Exact Word Matches)"
         lines.extend(["", word_hdr, ""])
         lines.append(
             "- " + ", ".join(f"`{w['word']}` ({w['count']}x)" for w in ex["correct_word_examples"])

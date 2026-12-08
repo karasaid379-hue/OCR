@@ -1,0 +1,30 @@
+{
+  "recipe_name": "ottoman_print_line_grayscale_contrast",
+  "profile_id": "ottoman_print",
+  "description": "Ottoman Turkish printed (matbu) line preprocessing: BT.601 grayscale + mild 3x3 Gaussian denoise (sigma=0.45) + histogram equalization; avoids median filter and morphological opening to protect three-dot letters (پ چ ژ ڭ) and harakat.",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "gaussian_blur",
+      "enabled": true,
+      "params": {
+        "kernel_size": 3,
+        "sigma": 0.45,
+        "border_mode": "reflect"
+      }
+    },
+    {
+      "operation": "equalize_histogram",
+      "enabled": true,
+      "params": {}
+    }
+  ]
+}

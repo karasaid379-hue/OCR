@@ -29,9 +29,11 @@ from src.evaluation import (  # noqa: E402
     build_error_analysis_report,
     build_evaluated_line_sample,
     build_historical_error_gallery,
+    build_ottoman_error_gallery,
     compute_line_metrics,
     render_error_analysis_markdown,
     render_historical_error_gallery_markdown,
+    render_ottoman_error_gallery_markdown,
 )
 from src.model import CRNNRecognizer, save_model_checkpoint  # noqa: E402
 from src.model.charset import CharacterSet  # noqa: E402
@@ -124,6 +126,9 @@ def _evaluate_split_with_recipe(
                         printing_period=str(dmeta.get("printing_period", "unspecified")),
                         printing_region=str(dmeta.get("printing_region", "unspecified")),
                         damage_level=str(dmeta.get("damage_level", "unspecified")),
+                        orthographic_pointing_regime=str(
+                            dmeta.get("orthographic_pointing_regime", "unspecified")
+                        ),
                     )
                 )
     return samples
@@ -330,6 +335,28 @@ def evaluate_checkpoint_on_manifest(
                 )
                 (output_dir / "human_reviewed_error_gallery.md").write_text(
                     render_historical_error_gallery_markdown(gallery, split_name=split_name),
+                    encoding="utf-8",
+                )
+            elif recognizer.config.profile_id == "ottoman_print":
+                crop_rel_map = {
+                    (
+                        str(item["document_id"]),
+                        str(item["page_id"]),
+                        str(item["line_id"]),
+                    ): str(item["crop_rel_path"])
+                    for item in preview_records
+                    if item.get("crop_rel_path")
+                }
+                gallery = build_ottoman_error_gallery(
+                    primary_samples, crop_paths_by_line=crop_rel_map
+                )
+                report["ottoman_error_gallery"] = gallery
+                eval_json.write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "human_reviewed_ottoman_error_gallery.md").write_text(
+                    render_ottoman_error_gallery_markdown(gallery, split_name=split_name),
                     encoding="utf-8",
                 )
 

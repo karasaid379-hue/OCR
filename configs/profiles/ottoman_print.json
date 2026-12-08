@@ -1,0 +1,54 @@
+{
+  "schema_version": "p09_profile_config_v1",
+  "profile_id": "ottoman_print",
+  "language_code": "ota",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "recognition_task": "OCR",
+  "text_modality": "printed",
+  "writing_style": "ottoman_matbu_multi_tradition",
+  "charset_policy_id": "ottoman_arabic_print_v1",
+  "charset_path": "configs/charsets/ottoman_arabic_print_v1.json",
+  "normalization_policy_id": "ottoman_norm_v1",
+  "transcription_policy_id": "ottoman_diplomatic_v1",
+  "augmentation_policy_id": "rtl_arabic_script_printed_v1",
+  "default_page_layout_config": "configs/layout/arabic_ottoman_rtl_conservative.json",
+  "default_preprocessing_recipe": "no_preprocessing",
+  "candidate_line_preprocessing_recipes": [
+    "no_preprocessing",
+    "ottoman_print_line_grayscale_contrast",
+    "ottoman_print_line_adaptive_binarize"
+  ],
+  "model_template_path": "configs/models/crnn_base_v1.json",
+  "training_config_path": "configs/training/ottoman_print_baseline_v1.json",
+  "required_document_metadata_fields": [
+    "printing_period",
+    "publication_or_work",
+    "volume_info",
+    "page_range",
+    "typeface_or_print_style",
+    "print_technology",
+    "printing_region",
+    "source_edition",
+    "language_mixture_note",
+    "language_verification_note",
+    "orthographic_pointing_regime",
+    "scan_quality",
+    "damage_level",
+    "editorial_transcription_policy_id"
+  ],
+  "allowed_training_streams": [
+    "primary",
+    "footnote"
+  ],
+  "exclude_special_token_lines_from_ctc": true,
+  "policy_notes": [
+    "Diplomatic transcription (ottoman_diplomatic_v1): output Ottoman-script Unicode in logical reading order verbatim in text_raw; never silently convert OCR output into modern Turkish Latin transliteration or modernized Turkish vocabulary.",
+    "Preserve Ottoman/Persian letters (پ چ ژ گ ڭ ک ی ۀ ہ ھ), typographic kef/ye/he-izafet forms (ك vs ک, ی vs ي vs ى, ه vs ة vs ۀ vs هٔ), adverbial tenween, tatweel (ـ), rubric stars (٭), and unexpanded abbreviations (الخ, اهـ, ج, ص) verbatim.",
+    "Preserve visible pointing regime (classical_unpointed_kef vs late_ottoman_explicit_gef_nef vs mixed_transitional_matbu) as printed; do not retroactively add or remove گ/ڭ.",
+    "Record explicit uncertainty/damage with SPECIAL_TOKENS_V1 ([[ILLEGIBLE]], [[UNCERTAIN:<candidate>]], [[LACUNA]], [[STRIKE:<text>]], [[SYMBOL]]) and exclude unresolved special-token lines from CTC training splits.",
+    "Keep ottoman_print (ota, printed matbu) strictly isolated from ar_modern_print, ar_historical_print, and ottoman_handwritten (HTR).",
+    "Preserve input image orientation unchanged; apply RTL feature-sequence reversal inside CRNN without mirroring images.",
+    "Keep text_raw, NFC normalized text (ottoman_norm_v1), diacritic-stripped text_search, and opt-in text_search_ottoman_canonical_folded strictly in separate fields."
+  ]
+}

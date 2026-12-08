@@ -2,7 +2,7 @@
 
 An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
 
-> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)**, **Phase P05 (Custom CRNN + BiLSTM + CTC Model Architecture, `src/model/`)**, **Phase P06 (`tr_latin_print` Baseline Training, Inference & Evaluation Pipeline, `src/training/`, `src/recognition/`, `src/evaluation/`)**, **Phase P07 (`ar_modern_print` Modern Arabic Printed OCR, `src/unicode_text/`, RTL HarfBuzz display, and Arabic error analysis)**, and **Phase P08 (`ar_historical_print` Historical Arabic Printed OCR profile, diplomatic policy `ar_historical_diplomatic_v1`, 6-axis stratified evaluation, policy error gallery, and controlled P07-vs-P08 comparison)** are complete (validated on clearly labeled 12-doc Turkish, 20-doc modern Arabic, and 20-doc historical Arabic synthetic GPU experiments; real archival scan benchmarks remain blocked pending approved corpus acquisition and domain-reviewer sign-off). Ottoman print & HTR training (P09+) has not been started yet.
+> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)**, **Phase P05 (Custom CRNN + BiLSTM + CTC Model Architecture, `src/model/`)**, **Phase P06 (`tr_latin_print` Baseline Training, Inference & Evaluation Pipeline, `src/training/`, `src/recognition/`, `src/evaluation/`)**, **Phase P07 (`ar_modern_print` Modern Arabic Printed OCR, `src/unicode_text/`, RTL HarfBuzz display, and Arabic error analysis)**, **Phase P08 (`ar_historical_print` Historical Arabic Printed OCR profile, diplomatic policy `ar_historical_diplomatic_v1`, 6-axis stratified evaluation, policy error gallery, and controlled P07-vs-P08 comparison)**, and **Phase P09 (`ottoman_print` Ottoman Turkish Printed/Matbu OCR profile, `ottoman_arabic_print_v1.1.0`, diplomatic policy `ottoman_diplomatic_v1`, specialist confusion/policy gallery, and controlled P09-vs-P07/P08 comparison)** are complete (validated on clearly labeled 12-doc Turkish, 20-doc modern Arabic, 20-doc historical Arabic, and 20-doc Ottoman *matbu* synthetic GPU experiments; real archival scan benchmarks remain blocked pending approved corpus acquisition and domain-reviewer sign-off). Ottoman & Arabic HTR training (P10+) has not been started yet.
 
 ## Supported Profiles (Planned Architecture)
 
@@ -29,7 +29,8 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 - [docs/p06_tr_latin_ocr_baseline.md](docs/p06_tr_latin_ocr_baseline.md) — Phase P06 `tr_latin_print` training, validation/test isolation, CER/WER math, error analysis, and beginner guide
 - [docs/p07_ar_modern_print_ocr.md](docs/p07_ar_modern_print_ocr.md) — Phase P07 `ar_modern_print` Arabic Unicode, contextual joining, *harakat*, RTL/Bidi display, GPU baseline, and Arabic error analysis guide
 - [docs/p08_ar_historical_print_ocr.md](docs/p08_ar_historical_print_ocr.md) — Phase P08 `ar_historical_print` historical Arabic diplomacy, provenance metadata, 6-axis stratified evaluation, policy error gallery, controlled P07-vs-P08 comparison, and real-corpus blocker report
-- [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, `SPECIAL_TOKENS_V1`, and P08 historical Arabic addendum
+- [docs/p09_ottoman_print_ocr.md](docs/p09_ottoman_print_ocr.md) — Phase P09 `ottoman_print` Ottoman *matbu* OCR profile, OCR vs. transcription vs. transliteration vs. modernization guide, specialist confusion audit, and controlled P09-vs-P07/P08 comparison
+- [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, `SPECIAL_TOKENS_V1`, P08 historical Arabic addendum, and P09 Ottoman *matbu* addendum (`ottoman_diplomatic_v1`)
 - [project_profiles.yaml](project_profiles.yaml) & [SOURCE_REGISTRY_TEMPLATE.csv](SOURCE_REGISTRY_TEMPLATE.csv) — Profile definitions and source/license registry template
 - [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
 
@@ -50,10 +51,12 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 .\.venv\Scripts\python.exe scripts\prepare_tr_synthetic_experiment.py --self-test
 .\.venv\Scripts\python.exe scripts\prepare_ar_synthetic_experiment.py --self-test
 .\.venv\Scripts\python.exe scripts\prepare_ar_historical_synthetic_experiment.py --self-test
+.\.venv\Scripts\python.exe scripts\prepare_ottoman_synthetic_experiment.py --self-test
 .\.venv\Scripts\python.exe scripts\validate_dataset_manifest.py --self-test
 .\.venv\Scripts\python.exe scripts\train_line_ocr.py --self-test
 .\.venv\Scripts\python.exe scripts\predict_line_ocr.py --self-test
 .\.venv\Scripts\python.exe scripts\evaluate_line_ocr.py --self-test
 .\.venv\Scripts\python.exe scripts\compare_historical_vs_modern_arabic.py --self-test
+.\.venv\Scripts\python.exe scripts\compare_ottoman_vs_arabic_profiles.py --self-test
 .\.venv\Scripts\python.exe -m pytest -v
 ```
