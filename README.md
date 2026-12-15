@@ -1,20 +1,123 @@
 # MIRAS OCR
 
-An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights).
+An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights such as Tesseract, EasyOCR, PaddleOCR, or pretrained TrOCR).
 
-> **Project Status:** **Phase P00 (Environment)**, **Phase P01 (Image & PDF Ingestion, `src/ingestion/`)**, **Phase P02 (From-Scratch Image Preprocessing, `src/image_processing/`)**, **Phase P03 (Layout Analysis & Line Segmentation, `src/layout_analysis/`)**, **Phase P04 (Dataset Registry, Annotation Workflow & Data Governance, `src/datasets/` & `src/annotation/`)**, **Phase P05 (Custom CRNN + BiLSTM + CTC Model Architecture, `src/model/`)**, **Phase P06 (`tr_latin_print` Baseline Training, Inference & Evaluation Pipeline, `src/training/`, `src/recognition/`, `src/evaluation/`)**, **Phase P07 (`ar_modern_print` Modern Arabic Printed OCR, `src/unicode_text/`, RTL HarfBuzz display, and Arabic error analysis)**, **Phase P08 (`ar_historical_print` Historical Arabic Printed OCR profile, diplomatic policy `ar_historical_diplomatic_v1`, 6-axis stratified evaluation, policy error gallery, and controlled P07-vs-P08 comparison)**, **Phase P09 (`ottoman_print` Ottoman Turkish Printed/Matbu OCR profile, `ottoman_arabic_print_v1.1.0`, diplomatic policy `ottoman_diplomatic_v1`, specialist confusion/policy gallery, and controlled P09-vs-P07/P08 comparison)**, **Phase P10 (`ottoman_handwritten` Ottoman Turkish HTR workflow, style-scope governance, writer-aware splitting, handwriting augmentation v2, training diagnostics, stratified HTR evaluation, and privacy redaction)**, **Phase P11 (`ar_handwritten` Arabic Handwritten HTR profile, `ar_htr_diplomatic_v1`, style/tradition separation, single-sample inference guard, style-support matrix, writer-disjoint style-stratified splitting, disputed-GT review gallery, and P11-vs-P07/P08 printed non-transfer comparison)**, and **Phase P12 (Multi-Script Search, SQLite FTS5 Indexing & Structured Export Layer, `src/search/` & `src/export/`)** are implemented (validated on clearly labeled 12-doc Turkish, 20-doc modern Arabic, 20-doc historical Arabic, 20-doc Ottoman *matbu*, 12-writer Ottoman HTR, and 15-writer multi-tradition Arabic HTR synthetic GPU experiments; real archival Ottoman & Arabic HTR acceptance remains **blocked** pending licensed archival handwritten manuscripts and paleographic reviewer sign-off). Web UI & Application Integration (P13+) have not been started yet.
+> **Project Status:** **Phases P00–P13** are implemented (`src/api/`, `interface/`, `scripts/run_miras_app.py`, plus all P00–P12 backend pipelines). Recognition checkpoints currently discovered in `outputs/` are **synthetic pipeline-validation models** for the 6 active profiles; **real archival Ottoman & Arabic HTR acceptance remains blocked** pending licensed archival handwritten manuscripts and paleographic reviewer sign-off, and **`quran_mushaf_future` remains specialist-locked**. **Phase P14 (Final System Verification & Academic Report)** has not started yet.
 
-## Supported Profiles (Planned Architecture)
+---
 
-MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maintains independent metadata, character inventories, normalization policies, and model checkpoints per profile:
+## Core Architectural Principles
 
-1. `tr_latin_print` — Modern Turkish printed text (Latin script, LTR)
-2. `ottoman_print` — Ottoman Turkish printed text (Arabic-derived script, RTL)
-3. `ottoman_handwritten` — Ottoman Turkish handwritten text (HTR, single defined style first, RTL)
-4. `ar_modern_print` — Modern Arabic printed text (RTL)
-5. `ar_historical_print` — Historical Arabic printed text (RTL)
-6. `ar_handwritten` — Historical Arabic handwritten text (HTR, styles separated in metadata/experiments, RTL)
-7. `quran_mushaf_future` — Future specialist Quran/Mushaf profile (outside initial MVP; locked from general training until dedicated specialist policy and validation are approved)
+- **From-Scratch Recognition Engine:** Custom PyTorch CRNN (`CNN` + `BiLSTM` + `CTC`) initialized from random weights with fixed seeds, plus from-scratch NumPy/Python image preprocessing and layout segmentation algorithms.
+- **Strict OCR vs. HTR Separation:** Printed-text recognition (`OCR`) and handwritten-text recognition (`HTR`) are modeled, split, and evaluated separately—printed weights are never assumed to solve handwriting.
+- **Diplomatic `text_raw` Immutability:** Verbatim transcriptions (`text_raw`) are stored in logical Unicode reading order and never overwritten. Derived `text_normalized`, `text_search_strict`, and `text_search_broad` tiers live in separate fields, while `update_line_transcription` preserves `initial_ocr_text_raw`.
+- **RTL Logical Unicode Order:** Arabic-derived scripts (`ar`, `ota`) keep upright page/line image orientation (never flipped horizontally); sequence reversal happens solely on CNN feature widths inside the CRNN.
+- **Paleographic & Linguistic Boundaries:** Ottoman *Rik'a* (`ottoman_rika`) and Arabic *Ruq'ah* (`ar_ruqah`) are never merged; ambiguous dotless historical *rasm* `ٮ` (`U+066E`) is never guessed; and Latin transliteration/translation is excluded from automatic OCR/HTR indexing.
+- **Source & Privacy Governance Gates:** `SOURCE_REGISTRY_TEMPLATE.csv` enforces license eligibility before training or indexing (`review_required` / `restricted` require explicit local-inspection opt-in), and non-`public_open` outputs are automatically redacted (`[REDACTED_NON_PUBLIC_SOURCE]`).
+
+---
+
+## Supported Recognition Profiles
+
+Defined in [project_profiles.yaml](project_profiles.yaml):
+
+| Profile ID | Language / Script | Direction | Task / Modality | Diplomatic & Normalization Policies | Current Status |
+|---|---|---|---|---|---|
+| `tr_latin_print` | `tr` / `Latn` | LTR | `OCR` / `printed` | `tr_latin_diplomatic_v1` / `tr_latin_norm_v1` | Implemented; validated on 12-doc synthetic GPU baseline + P12 search/export |
+| `ottoman_print` | `ota` / `Arab` | RTL | `OCR` / `printed` | `ottoman_diplomatic_v1` / `ottoman_norm_v1` | Implemented; validated on 20-doc synthetic *matbu* GPU baseline + P12 search/export |
+| `ottoman_handwritten` | `ota` / `Arab` | RTL | `HTR` / `handwritten` | `ottoman_htr_diplomatic_v1` / `ottoman_norm_v1` | Pipeline validated on 12-writer synthetic GPU ablation; **real archival acceptance blocked** pending manuscripts & reviewer sign-off |
+| `ar_modern_print` | `ar` / `Arab` | RTL | `OCR` / `printed` | `ar_diplomatic_v1` / `ar_standard_norm_v1` | Implemented; validated on 20-doc synthetic HarfBuzz GPU baseline + P12 search/export |
+| `ar_historical_print` | `ar` / `Arab` | RTL | `OCR` / `printed` | `ar_historical_diplomatic_v1` / `ar_historical_norm_v1` | Implemented; validated on 20-doc synthetic historical GPU baseline + P12 search/export |
+| `ar_handwritten` | `ar` / `Arab` | RTL | `HTR` / `handwritten` | `ar_htr_diplomatic_v1` / `ar_historical_norm_v1` | Pipeline validated on 15-writer multi-tradition synthetic GPU ablation; **real archival acceptance blocked** pending licensed manuscripts & sign-off |
+| `quran_mushaf_future` | `ar` / `Arab` | RTL | `OCR` / `printed` | `quran_specialist_pending` | **Specialist-locked** (`eligible_for_general_training=false`); blocked from general training and indexing |
+
+---
+
+## Phase Roadmap & Implementation Status (P00–P14)
+
+| Phase | Scope | Primary Package(s) | Status |
+|---|---|---|---|
+| **P00** | Environment setup, CUDA verification, privacy redaction, `.gitignore` | `scripts/check_environment.py` | Implemented |
+| **P01** | Image & PDF ingestion, rasterization, native-text detection, SHA-256 | `src/ingestion/` | Implemented |
+| **P02** | From-scratch image preprocessing (grayscale, filters, Otsu/adaptive, morphology, deskew) | `src/image_processing/` | Implemented |
+| **P03** | Layout analysis, diacritic-safe line segmentation, streams, reading-order graph | `src/layout_analysis/` | Implemented |
+| **P04** | Source registry, leakage-safe splitting, local annotation server & audit trail | `src/datasets/`, `src/annotation/` | Implemented |
+| **P05** | Custom CRNN + BiLSTM + CTC architecture, RTL width reversal, versioned charsets | `src/model/` | Implemented |
+| **P06** | `tr_latin_print` baseline training, inference, CER/WER metrics, error analysis | `src/training/`, `src/recognition/`, `src/evaluation/` | Implemented |
+| **P07** | `ar_modern_print` Arabic Unicode inspection, HarfBuzz RTL display, evaluation | `src/unicode_text/` | Implemented |
+| **P08** | `ar_historical_print` diplomatic policy, 6-axis stratification, P07-vs-P08 comparison | `src/datasets/`, `src/evaluation/` | Implemented |
+| **P09** | `ottoman_print` *matbu* OCR (`ottoman_arabic_print_v1.1.0`), specialist confusion audit | `src/datasets/`, `src/evaluation/` | Implemented |
+| **P10** | `ottoman_handwritten` HTR style-scope gate, writer-disjoint splits, aug v2, redaction | `src/datasets/`, `src/evaluation/`, `src/training/` | Implemented (synthetic-validated) |
+| **P11** | `ar_handwritten` HTR tradition separation, disputed-GT review gallery, non-transfer audit | `src/datasets/`, `src/evaluation/` | Implemented (synthetic-validated) |
+| **P12** | Multi-script 4-tier normalization, local SQLite FTS5 index, governance & JSON/TXT/CSV/HTML exports | `src/search/`, `src/export/` | Implemented |
+| **P13** | Local web interface (`interface/`) & end-to-end API integration (`src/api/`) | `interface/`, `src/api/` | Pending |
+| **P14** | System verification, reproducible benchmarks, model cards & academic report | `docs/`, `scripts/` | Pending |
+
+---
+
+## Repository Structure
+
+```text
+c:\OCR\
+├── configs/                  # Augmentation, charset, layout, model, preprocessing, training & JSON schemas
+├── docs/                     # Phase P00–P12 beginner guides, style scopes, and transcription guidelines
+├── scripts/                  # CLI entry points and --self-test runners for P00–P12
+├── src/
+│   ├── annotation/           # Diplomatic transcription policy, local annotation web server & storage
+│   ├── datasets/             # Profile registry, source registry, splits, HTR/historical audits, synthetic corpora
+│   ├── evaluation/           # CER/WER alignment, stratified analysis, error galleries & privacy redaction
+│   ├── export/               # P12 schema validators and JSON / TXT / CSV / JSONL / HTML exporters
+│   ├── image_processing/     # From-scratch NumPy grayscale, histogram, filters, thresholding, morphology, deskew
+│   ├── ingestion/            # Image/PDF validation, EXIF handling, rasterization, SHA-256 provenance
+│   ├── layout_analysis/      # Connected components, projections, diacritic-safe line crops, reading order
+│   ├── model/                # Custom CRNN backbone, BiLSTM, CTC loss/decoder, charsets, checkpoints
+│   ├── recognition/          # Line-level & page-level OCR inference preserving text_raw
+│   ├── search/               # P12 4-tier multi-script normalization, governance gates, SQLite FTS5 engine
+│   ├── training/             # Reproducible training loop, diagnostics, OOM handling
+│   └── unicode_text/         # Arabic/Ottoman code-point audit, joining positions, HarfBuzz RTL rendering
+├── tests/
+│   ├── unit/                 # P00–P12 unit tests
+│   ├── rtl_unicode/          # RTL logical order, mixed Bidi, HarfBuzz & combining-mark tests
+│   └── integration/          # End-to-end P03–P12 pipeline integration tests
+├── MIRAS_OCR_MASTER_PLAN.md  # Full technical specification
+├── project_profiles.yaml     # Machine-readable recognition profile definitions
+├── SOURCE_REGISTRY_TEMPLATE.csv # Source license, style, and access-control inventory
+└── requirements.txt          # Single pinned dependency manifest (Python 3.13 + PyTorch cu130 + PyMuPDF)
+```
+
+---
+
+## Quickstart Setup & Phase P12 Usage (Windows PowerShell in `c:\OCR`)
+
+### 1. Environment Setup
+
+```powershell
+# Create and activate virtual environment (Python 3.13.x 64-bit)
+py -3.13 -m venv .venv
+
+# Install pinned dependencies (PyTorch CUDA 13.0 + NumPy + Pillow + PyMuPDF + pytest)
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Verify CUDA + PyTorch + privacy-safe environment diagnostics
+.\.venv\Scripts\python.exe scripts\check_environment.py --require-cuda
+```
+
+*(CPU-only fallback instructions are documented inside [requirements.txt](requirements.txt) and [docs/environment_setup.md](docs/environment_setup.md).)*
+
+### 2. Indexing, Multi-Script Search & Export (Phase P12)
+
+```powershell
+# Index an approved P06 page recognition JSON into a local SQLite FTS5 index
+.\.venv\Scripts\python.exe scripts\index_ocr_outputs.py --db data\indices\miras.sqlite --input outputs\p09_ottoman_print_experiment\reports\sample_page_prediction.json --source-id src_synth_ota_print_demo_001
+
+# Search using opt-in broad Ottoman/Arabic normalization and export an HTML hit inspector
+.\.venv\Scripts\python.exe scripts\search_ocr_index.py --db data\indices\miras.sqlite --query "مدرسه" --tier broad --output-html outputs\p12_search_hits.html
+
+# Export an indexed document to JSON, diplomatic/normalized TXT, CSV, JSONL, and HTML
+.\.venv\Scripts\python.exe scripts\export_ocr_results.py --db data\indices\miras.sqlite --document-id doc_ota_print_synth_018_p01 --output-dir outputs\p12_exports --formats all
+```
+
+---
 
 ## Key Documents
 
@@ -35,9 +138,12 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 - [docs/p11_ar_handwritten_htr.md](docs/p11_ar_handwritten_htr.md) — Phase P11 `ar_handwritten` Arabic HTR workflow, multi-style/tradition separation, disputed ground-truth review, synthetic GPU ablation summary, and printed-vs-HTR non-transfer comparison (real-data acceptance blocked pending licensed manuscripts & reviewer sign-off)
 - [docs/p11_ar_handwritten_style_scope.md](docs/p11_ar_handwritten_style_scope.md) — Phase P11 Arabic HTR style & tradition register (`ar_naskh`, `ar_ruqah`, `ar_maghrebi`, `ar_thuluth`, `ar_kufic`), single-sample inference guard, and support thresholds
 - [docs/p12_search_indexing_and_export.md](docs/p12_search_indexing_and_export.md) — Phase P12 diplomatic vs. search normalization, local SQLite FTS5 indexing, privacy redaction, and JSON/TXT/CSV/JSONL/HTML export guide
+- [docs/p13_web_ui_and_integration.md](docs/p13_web_ui_and_integration.md) — Phase P13 localhost web UI (`interface/`), API service (`src/api/`), profile/checkpoint honesty badges, security/retention policy, and end-to-end user guide
 - [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, `SPECIAL_TOKENS_V1` (including `[[INSERTION:<text>]]`), P08 historical Arabic addendum, P09 Ottoman *matbu* addendum (`ottoman_diplomatic_v1`), P10 Ottoman HTR addendum (`ottoman_htr_diplomatic_v1`), and P11 Arabic HTR addendum (`ar_htr_diplomatic_v1` & disputed-GT adjudication)
 - [project_profiles.yaml](project_profiles.yaml) & [SOURCE_REGISTRY_TEMPLATE.csv](SOURCE_REGISTRY_TEMPLATE.csv) — Profile definitions and source/license registry template
 - [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
+
+---
 
 ## Quick Verification (PowerShell in `c:\OCR`)
 
@@ -71,5 +177,6 @@ MIRAS OCR separates **printed-text OCR** from **handwritten-text HTR** and maint
 .\.venv\Scripts\python.exe scripts\index_ocr_outputs.py --self-test
 .\.venv\Scripts\python.exe scripts\search_ocr_index.py --self-test
 .\.venv\Scripts\python.exe scripts\export_ocr_results.py --self-test
+.\.venv\Scripts\python.exe scripts\run_miras_app.py --self-test
 .\.venv\Scripts\python.exe -m pytest -v
 ```

@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MIRAS OCR – Multilingual OCR/HTR Workstation (Phase P13)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>MIRAS OCR</strong>
+      <span class="subtitle">Local Auditable Workstation (P13)</span>
+      <span id="health-pill" class="badge">Connecting...</span>
+    </div>
+
+    <div class="controls-row">
+      <label class="inline-field">
+        Document
+        <select id="active-doc-select"></select>
+      </label>
+      <label class="inline-field">
+        Page
+        <select id="active-page-select"></select>
+      </label>
+      <div id="active-badges" class="badges"></div>
+    </div>
+
+    <nav class="tab-nav" aria-label="Workspace Sections">
+      <button type="button" class="tab-btn active" data-tab="upload">1. Upload &amp; Governance</button>
+      <button type="button" class="tab-btn" data-tab="layout">2. Preprocess &amp; Layout</button>
+      <button type="button" class="tab-btn" data-tab="recognize">3. Recognize &amp; Edit</button>
+      <button type="button" class="tab-btn" data-tab="search">4. Search &amp; Export</button>
+    </nav>
+  </header>
+
+  <div id="global-banner" class="banner hidden"></div>
+  <div id="job-banner" class="job-banner hidden"></div>
+
+  <!-- TAB 1: UPLOAD & GOVERNANCE -->
+  <section id="tab-upload" class="tab-panel active">
+    <div class="grid-two-col">
+      <div class="card">
+        <h2>1. Profile, Checkpoint &amp; Source Governance</h2>
+        <div class="form-grid">
+          <label>
+            Recognition Profile
+            <select id="upload-profile-select"></select>
+          </label>
+          <label>
+            Checkpoint (Profile-Bound, No Cross-Profile Fallback)
+            <select id="upload-checkpoint-select"></select>
+          </label>
+        </div>
+
+        <div id="profile-honesty-box" class="notice-box"></div>
+
+        <details class="sub-details">
+          <summary>Register Custom Local Checkpoint (.pt)</summary>
+          <div class="form-grid">
+            <label>
+              Local Checkpoint Path (.pt)
+              <input id="reg-ckpt-path" type="text" placeholder="e.g. outputs/p06_tr_latin_experiment/runs/.../best_checkpoint.pt" />
+            </label>
+            <label>
+              Expected Profile ID (optional)
+              <input id="reg-ckpt-profile" type="text" placeholder="e.g. tr_latin_print" />
+            </label>
+          </div>
+          <button id="btn-reg-ckpt" type="button" class="secondary-btn">Validate &amp; Register Checkpoint</button>
+        </details>
+
+        <hr class="sep" />
+
+        <label class="block-label">
+          Approved / Local-Inspection Source (<code>source_id</code>)
+          <select id="upload-source-select"></select>
+        </label>
+        <div id="source-governance-box" class="notice-box"></div>
+
+        <details class="sub-details">
+          <summary>Register New Local Inspection Source Entry</summary>
+          <div class="form-grid">
+            <label>Source ID <input id="new-src-id" type="text" placeholder="src_local_test_001" /></label>
+            <label>Title / Work <input id="new-src-title" type="text" placeholder="Local Archival Scan Sample" /></label>
+            <label>Author <input id="new-src-author" type="text" value="Unknown" /></label>
+            <label>Archive / Publisher <input id="new-src-archive" type="text" value="Local Inspection" /></label>
+            <label>Date / Period <input id="new-src-date" type="text" value="Unknown" /></label>
+            <label>Style (required for HTR) <input id="new-src-style" type="text" placeholder="e.g. ottoman_rika or printed_naskh" /></label>
+            <label>
+              License Status
+              <select id="new-src-license">
+                <option value="review_required">review_required (local inspection only)</option>
+                <option value="approved">approved (requires reviewer_id &amp; review_date)</option>
+              </select>
+            </label>
+            <label>
+              Access Control Policy
+              <select id="new-src-acl">
+                <option value="local_research_only">local_research_only (redacted on shared export)</option>
+                <option value="private_access_controlled">private_access_controlled (redacted)</option>
+                <option value="public_open">public_open</option>
+              </select>
+            </label>
+            <label>Reviewer ID (if approved) <input id="new-src-reviewer" type="text" placeholder="lead_reviewer_01" /></label>
+            <label>Review Date (YYYY-MM-DD) <input id="new-src-review-date" type="text" placeholder="2026-12-15" /></label>
+          </div>
+          <label class="inline-check">
+            <input id="new-src-private" type="checkbox" />
+            Contains personal or private data (forces non-public redaction)
+          </label>
+          <div class="actions-row">
+            <button id="btn-reg-source" type="button" class="secondary-btn">Save Source to Workspace Registry</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>2. Document / Page Upload (PNG, JPG, TIFF, BMP, PDF)</h2>
+        <form id="upload-form">
+          <label class="block-label">
+            Select Document or Scan File
+            <input id="upload-file" type="file" accept=".png,.jpg,.jpeg,.tif,.tiff,.bmp,.pdf" required />
+          </label>
+          <div class="form-grid">
+            <label>Document ID (optional) <input id="upload-doc-id" type="text" placeholder="auto-generated if empty" /></label>
+            <label>PDF Raster DPI <input id="upload-pdf-dpi" type="number" min="72" max="600" value="300" /></label>
+            <label>Title Override <input id="upload-bib-title" type="text" placeholder="Optional bibliographic title" /></label>
+            <label>Author Override <input id="upload-bib-author" type="text" placeholder="Optional author" /></label>
+            <label>Date / Period <input id="upload-bib-date" type="text" placeholder="e.g. 1310 H / 1892" /></label>
+            <label>Catalog ID <input id="upload-bib-catalog" type="text" placeholder="e.g. MS-104" /></label>
+          </div>
+          <div id="upload-status" class="status-msg hidden"></div>
+          <div class="actions-row">
+            <button id="btn-upload-doc" type="submit" class="primary-btn">Ingest &amp; Validate Document</button>
+          </div>
+        </form>
+
+        <hr class="sep" />
+
+        <h3>Workspace Documents (<span id="doc-count">0</span>)</h3>
+        <div id="documents-list" class="doc-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: PREPROCESS & LAYOUT -->
+  <section id="tab-layout" class="tab-panel">
+    <div class="toolbar-card">
+      <div class="controls-row">
+        <label class="inline-field">
+          P02 Recipe
+          <select id="layout-recipe-select"></select>
+        </label>
+        <button id="btn-preview-preprocess" type="button" class="secondary-btn">Preview Preprocessing</button>
+
+        <label class="inline-field">
+          P03 Layout Config
+          <select id="layout-config-select"></select>
+        </label>
+        <button id="btn-run-segment" type="button" class="primary-btn">Run Layout &amp; Line Segmentation</button>
+      </div>
+      <div class="controls-row">
+        <label class="inline-check">
+          <input id="toggle-preprocessed-bg" type="checkbox" />
+          Show Preprocessed Image on Overlay
+        </label>
+        <label class="inline-check">
+          <input id="toggle-regions" type="checkbox" checked />
+          Regions
+        </label>
+        <label class="inline-check">
+          <input id="toggle-lines" type="checkbox" checked />
+          Lines &amp; Order
+        </label>
+      </div>
+    </div>
+
+    <div id="layout-review-banner" class="banner hidden"></div>
+
+    <div class="grid-two-col">
+      <div class="card">
+        <h3>Preprocessing Inspection (Before vs. After)</h3>
+        <div class="compare-grid">
+          <div>
+            <div class="pane-label">Original Immutable Page</div>
+            <img id="prep-original-img" class="preview-img" alt="Original page preview" />
+          </div>
+          <div>
+            <div class="pane-label">Preprocessed Output (<span id="prep-recipe-label">no_preprocessing</span>)</div>
+            <img id="prep-output-img" class="preview-img" alt="Preprocessed page preview" />
+          </div>
+        </div>
+        <h4>Step Execution Audit</h4>
+        <div id="prep-steps-audit" class="audit-table muted">Select a recipe and click Preview Preprocessing.</div>
+      </div>
+
+      <div class="card">
+        <h3>P03 Layout &amp; Reading-Order Overlay</h3>
+        <div class="canvas-box">
+          <canvas id="layout-canvas"></canvas>
+        </div>
+        <div id="layout-summary" class="notice-box">No layout segmentation run on this page yet.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: RECOGNIZE & EDIT -->
+  <section id="tab-recognize" class="tab-panel">
+    <div class="toolbar-card">
+      <div class="controls-row">
+        <label class="inline-field">
+          Checkpoint
+          <select id="rec-checkpoint-select"></select>
+        </label>
+        <label class="inline-field">
+          Line Preprocessing
+          <select id="rec-recipe-select"></select>
+        </label>
+        <button id="btn-recognize-page" type="button" class="primary-btn">Recognize Full Page</button>
+        <button id="btn-recognize-line" type="button" class="secondary-btn">Re-Recognize Selected Line</button>
+      </div>
+      <div id="rec-disclaimer" class="muted">
+        Confidence scores are uncalibrated CTC mean probabilities. Always inspect against the line crop.
+      </div>
+    </div>
+
+    <div class="editor-workspace">
+      <div class="card canvas-card">
+        <div class="card-header-row">
+          <h3>Page Visual &amp; Line Overlay</h3>
+          <div class="btn-group">
+            <button id="rec-zoom-out" type="button" class="tool-btn">-</button>
+            <span id="rec-zoom-label" class="zoom-label">Fit</span>
+            <button id="rec-zoom-in" type="button" class="tool-btn">+</button>
+            <button id="rec-zoom-fit" type="button" class="tool-btn">Fit</button>
+          </div>
+        </div>
+        <div id="rec-canvas-wrap" class="canvas-wrap">
+          <canvas id="rec-canvas"></canvas>
+        </div>
+      </div>
+
+      <div class="inspector-col">
+        <div class="card">
+          <h3>Lines (<span id="rec-line-count">0</span>)</h3>
+          <div id="rec-line-list" class="line-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>Zoomed Line Crop</h3>
+          <div class="crop-box">
+            <img id="editor-crop-img" alt="Selected line crop" />
+            <span id="editor-crop-empty" class="muted">Select a line to inspect crop</span>
+          </div>
+          <div id="editor-line-meta" class="meta-strip muted"></div>
+        </div>
+
+        <div class="card">
+          <h3>Inline Diplomatic Editor (Unicode Logical Order)</h3>
+          <div id="editor-initial-ocr" class="initial-ocr-box hidden">
+            <span class="tier-tag">initial_ocr_text_raw (immutable):</span>
+            <bdi id="editor-initial-text" dir="auto"></bdi>
+          </div>
+
+          <label class="block-label">
+            Diplomatic Transcription (<code>text_raw</code>)
+            <textarea
+              id="editor-text-raw"
+              rows="3"
+              dir="auto"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              placeholder="Select a recognized line to inspect or correct..."
+            ></textarea>
+          </label>
+
+          <div class="helper-group">
+            <span class="helper-title">SPECIAL_TOKENS_V1:</span>
+            <button type="button" class="chip-btn" data-insert="[[ILLEGIBLE]]">[[ILLEGIBLE]]</button>
+            <button type="button" class="chip-btn" data-insert="[[UNCERTAIN:candidate]]">[[UNCERTAIN:...]]</button>
+            <button type="button" class="chip-btn" data-insert="[[LACUNA]]">[[LACUNA]]</button>
+            <button type="button" class="chip-btn" data-insert="[[STRIKE:text]]">[[STRIKE:...]]</button>
+            <button type="button" class="chip-btn" data-insert="[[INSERTION:text]]">[[INSERTION:...]]</button>
+            <button type="button" class="chip-btn" data-insert="[[SYMBOL]]">[[SYMBOL]]</button>
+          </div>
+
+          <div class="helper-group">
+            <span class="helper-title">Ottoman / Arabic / Harakat / Turkish:</span>
+            <button type="button" class="chip-btn" data-insert="پ">پ</button>
+            <button type="button" class="chip-btn" data-insert="چ">چ</button>
+            <button type="button" class="chip-btn" data-insert="ژ">ژ</button>
+            <button type="button" class="chip-btn" data-insert="گ">گ</button>
+            <button type="button" class="chip-btn" data-insert="ڭ">ڭ</button>
+            <button type="button" class="chip-btn" data-insert="ۀ">ۀ</button>
+            <button type="button" class="chip-btn" data-insert="٭">٭</button>
+            <button type="button" class="chip-btn" data-insert="ـ">ـ</button>
+            <button type="button" class="chip-btn" data-insert="َ">َ</button>
+            <button type="button" class="chip-btn" data-insert="ُ">ُ</button>
+            <button type="button" class="chip-btn" data-insert="ِ">ِ</button>
+            <button type="button" class="chip-btn" data-insert="ّ">ّ</button>
+            <button type="button" class="chip-btn" data-insert="ْ">ْ</button>
+            <button type="button" class="chip-btn" data-insert="ً">ً</button>
+            <button type="button" class="chip-btn" data-insert="ٌ">ٌ</button>
+            <button type="button" class="chip-btn" data-insert="ٍ">ٍ</button>
+            <button type="button" class="chip-btn" data-insert="ء">ء</button>
+            <button type="button" class="chip-btn" data-insert="آ">آ</button>
+            <button type="button" class="chip-btn" data-insert="أ">أ</button>
+            <button type="button" class="chip-btn" data-insert="إ">إ</button>
+            <button type="button" class="chip-btn" data-insert="ة">ة</button>
+            <button type="button" class="chip-btn" data-insert="ى">ى</button>
+            <button type="button" class="chip-btn" data-insert="İ">İ</button>
+            <button type="button" class="chip-btn" data-insert="ı">ı</button>
+            <button type="button" class="chip-btn" data-insert="â">â</button>
+            <button type="button" class="chip-btn" data-insert="î">î</button>
+            <button type="button" class="chip-btn" data-insert="û">û</button>
+          </div>
+
+          <div class="form-grid-3">
+            <label>Actor ID <input id="editor-actor-id" type="text" value="reviewer_01" /></label>
+            <label>
+              Review Status
+              <select id="editor-review-status">
+                <option value="corrected">corrected</option>
+                <option value="accepted">accepted</option>
+                <option value="rejected">rejected</option>
+              </select>
+            </label>
+            <label>Audit Note <input id="editor-note" type="text" placeholder="Reason for edit" /></label>
+          </div>
+
+          <div id="editor-status-msg" class="status-msg hidden"></div>
+
+          <div class="actions-row">
+            <button id="btn-save-correction" type="button" class="primary-btn">Save Diplomatic Correction</button>
+          </div>
+
+          <div class="tiers-box">
+            <div><span class="tier-tag">text_normalized:</span> <bdi id="tier-normalized" dir="auto"></bdi></div>
+            <div><span class="tier-tag">text_search_strict:</span> <bdi id="tier-strict" dir="auto"></bdi></div>
+            <div><span class="tier-tag">text_search_broad:</span> <bdi id="tier-broad" dir="auto"></bdi></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Correction Audit History</h3>
+          <div id="editor-history" class="audit-trail muted">No revisions yet.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: SEARCH & EXPORT -->
+  <section id="tab-search" class="tab-panel">
+    <div class="grid-two-col">
+      <div class="card">
+        <h2>Multi-Script SQLite FTS5 Search</h2>
+        <form id="search-form">
+          <div class="form-grid">
+            <label>
+              Query (UTF-8, RTL or LTR)
+              <input id="search-query" type="text" dir="auto" placeholder="Search word, phrase, or short Ottoman/Arabic token..." required />
+            </label>
+            <label>
+              Search Tier
+              <select id="search-tier">
+                <option value="strict">strict (preserves Ottoman/hamza distinctions)</option>
+                <option value="broad">broad (folds alef/hamza/archaic variants)</option>
+                <option value="normalized">normalized (NFC only)</option>
+                <option value="raw">raw (verbatim text_raw)</option>
+              </select>
+            </label>
+            <label>
+              Match Mode
+              <select id="search-match-mode">
+                <option value="substring">substring</option>
+                <option value="phrase">phrase</option>
+                <option value="token">token</option>
+              </select>
+            </label>
+            <label>
+              Profile Filter
+              <select id="search-profile-filter">
+                <option value="">All Profiles</option>
+              </select>
+            </label>
+            <label>
+              Stream Filter
+              <select id="search-stream-filter">
+                <option value="">All Streams</option>
+                <option value="primary">primary</option>
+                <option value="footnote">footnote</option>
+                <option value="marginalia">marginalia</option>
+              </select>
+            </label>
+            <label>
+              Min Confidence (optional)
+              <input id="search-min-conf" type="number" min="0" max="1" step="0.05" placeholder="0.0 - 1.0" />
+            </label>
+          </div>
+          <div class="actions-row">
+            <button id="btn-run-search" type="submit" class="primary-btn">Search Index</button>
+          </div>
+        </form>
+
+        <div id="search-banners" class="notice-box hidden"></div>
+        <div id="search-meta" class="muted">Enter a query above to search indexed pages.</div>
+        <div id="search-results" class="search-results"></div>
+      </div>
+
+      <div class="card">
+        <h2>Structured Export (Privacy-Redacted for Non-Public Sources)</h2>
+        <label class="block-label">
+          Document to Export
+          <select id="export-doc-select"></select>
+        </label>
+        <div id="export-privacy-box" class="notice-box"></div>
+
+        <div class="export-buttons">
+          <button type="button" class="primary-btn export-btn" data-fmt="json" data-tier="diplomatic">Export JSON Bundle</button>
+          <button type="button" class="secondary-btn export-btn" data-fmt="txt" data-tier="diplomatic">Export TXT (Diplomatic)</button>
+          <button type="button" class="secondary-btn export-btn" data-fmt="txt" data-tier="normalized">Export TXT (Normalized)</button>
+          <button type="button" class="secondary-btn export-btn" data-fmt="csv" data-tier="diplomatic">Export CSV</button>
+          <button type="button" class="secondary-btn export-btn" data-fmt="jsonl" data-tier="diplomatic">Export JSONL</button>
+          <button type="button" class="secondary-btn export-btn" data-fmt="html" data-tier="diplomatic">Export Standalone HTML</button>
+        </div>
+
+        <div class="actions-row">
+          <a id="export-download-link" class="download-link hidden" target="_blank" rel="noopener">Download Last Export</a>
+        </div>
+        <pre id="export-preview" class="export-preview">Choose an export format to preview and download.</pre>
+      </div>
+    </div>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>
