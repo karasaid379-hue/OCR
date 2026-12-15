@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p11_ar_htr_document_metadata_v1.schema.json",
+  "title": "MIRAS OCR Arabic Handwritten HTR Document Metadata (p11_ar_htr_document_metadata_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "experiment_kind",
+    "warning",
+    "style_scope_decision",
+    "documents"
+  ],
+  "properties": {
+    "schema_version": { "const": "p11_ar_htr_document_metadata_v1" },
+    "profile_id": { "const": "ar_handwritten" },
+    "experiment_kind": { "type": "string", "minLength": 1 },
+    "warning": { "type": "string" },
+    "style_scope_decision": { "$ref": "#/$defs/style_scope_decision" },
+    "documents": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/ar_htr_doc_record" }
+    }
+  },
+  "$defs": {
+    "style_scope_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "style_policy",
+        "primary_target_style",
+        "included_styles",
+        "terminology_note",
+        "decision_status",
+        "reviewer_id",
+        "decision_date",
+        "evidence_notes"
+      ],
+      "properties": {
+        "style_policy": {
+          "enum": ["single_verified_style", "stratified_multi_style"]
+        },
+        "primary_target_style": {
+          "enum": [
+            "ar_naskh",
+            "ar_ruqah",
+            "ar_maghrebi",
+            "ar_thuluth",
+            "ar_kufic",
+            "unverified_arabic_style"
+          ]
+        },
+        "included_styles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "ar_naskh",
+              "ar_ruqah",
+              "ar_maghrebi",
+              "ar_thuluth",
+              "ar_kufic",
+              "unverified_arabic_style"
+            ]
+          }
+        },
+        "terminology_note": { "type": "string", "minLength": 1 },
+        "decision_status": {
+          "enum": [
+            "pending_reviewer",
+            "approved_by_paleographic_reviewer",
+            "rejected",
+            "not_applicable_synthetic_pipeline_validation"
+          ]
+        },
+        "reviewer_id": { "type": ["string", "null"] },
+        "decision_date": {
+          "anyOf": [
+            { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+            { "type": "null" }
+          ]
+        },
+        "evidence_notes": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ar_htr_doc_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "source_id",
+        "profile_id",
+        "language_code",
+        "script_code",
+        "writer_id",
+        "writer_identity_confidence",
+        "period",
+        "region",
+        "source_tradition",
+        "manuscript_type",
+        "scan_quality",
+        "pen_ink",
+        "writing_quality",
+        "known_style",
+        "style_verified",
+        "style_sample_count_inspected",
+        "style_evidence_source",
+        "language_verification_note",
+        "contains_personal_data",
+        "access_control_policy",
+        "transcription_policy_id"
+      ],
+      "properties": {
+        "document_id": { "type": "string", "minLength": 1 },
+        "source_id": { "type": "string", "minLength": 1 },
+        "profile_id": { "const": "ar_handwritten" },
+        "language_code": { "const": "ar" },
+        "script_code": { "const": "Arab" },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^(writer_[a-z0-9_]+|unknown)$"
+        },
+        "writer_identity_confidence": {
+          "enum": ["verified_by_source", "reviewer_attributed", "unknown"]
+        },
+        "period": { "type": "string", "minLength": 1 },
+        "region": { "type": "string", "minLength": 1 },
+        "source_tradition": { "type": "string", "minLength": 1 },
+        "manuscript_type": { "type": "string", "minLength": 1 },
+        "scan_quality": { "type": "string", "minLength": 1 },
+        "pen_ink": { "type": "string", "minLength": 1 },
+        "writing_quality": { "type": "string", "minLength": 1 },
+        "known_style": {
+          "enum": [
+            "ar_naskh",
+            "ar_ruqah",
+            "ar_maghrebi",
+            "ar_thuluth",
+            "ar_kufic",
+            "unverified_arabic_style",
+            "unknown"
+          ]
+        },
+        "style_verified": { "type": "boolean" },
+        "style_sample_count_inspected": { "type": "integer", "minimum": 0 },
+        "style_evidence_source": {
+          "enum": [
+            "colophon_or_catalog",
+            "multi_folio_paleographic_review",
+            "single_sample_ambiguous",
+            "synthetic_simulation",
+            "unknown"
+          ]
+        },
+        "language_verification_note": { "type": "string", "minLength": 1 },
+        "contains_personal_data": { "type": "boolean" },
+        "access_control_policy": {
+          "enum": ["public_open", "local_research_only", "private_access_controlled"]
+        },
+        "transcription_policy_id": { "const": "ar_htr_diplomatic_v1" },
+        "font_file": { "type": ["string", "null"] },
+        "split": { "enum": ["train", "val", "test", "excluded", null] },
+        "experiment_kind": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

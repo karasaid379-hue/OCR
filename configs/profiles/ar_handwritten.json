@@ -1,0 +1,78 @@
+{
+  "schema_version": "p11_profile_config_v1",
+  "profile_id": "ar_handwritten",
+  "language_code": "ar",
+  "script_code": "Arab",
+  "reading_direction": "rtl",
+  "recognition_task": "HTR",
+  "text_modality": "handwritten",
+  "requires_handwriting_style": true,
+  "allowed_handwriting_styles": [
+    "ar_naskh",
+    "ar_ruqah",
+    "ar_maghrebi",
+    "ar_thuluth",
+    "ar_kufic",
+    "unverified_arabic_style"
+  ],
+  "primary_candidate_style": "ar_naskh",
+  "style_scope_status": "pending_paleographic_reviewer_decision",
+  "style_support_thresholds": {
+    "min_distinct_writers_for_supported": 3,
+    "min_train_lines_for_supported": 300,
+    "min_heldout_eval_lines_for_supported": 50,
+    "min_samples_for_style_verification": 2
+  },
+  "charset_policy_id": "ar_handwritten_v1",
+  "charset_path": "configs/charsets/ar_handwritten_v1.json",
+  "normalization_policy_id": "ar_historical_norm_v1",
+  "transcription_policy_id": "ar_htr_diplomatic_v1",
+  "augmentation_policy_id": "rtl_arabic_script_handwritten_v1",
+  "candidate_augmentation_policies": [
+    "rtl_arabic_script_handwritten_v1",
+    "rtl_arabic_script_handwritten_v2"
+  ],
+  "default_page_layout_config": "configs/layout/arabic_ottoman_rtl_conservative.json",
+  "default_preprocessing_recipe": "no_preprocessing",
+  "candidate_line_preprocessing_recipes": [
+    "no_preprocessing",
+    "ar_htr_line_grayscale_contrast",
+    "ar_htr_line_adaptive_binarize"
+  ],
+  "model_template_path": "configs/models/crnn_base_v1.json",
+  "training_config_path": "configs/training/ar_htr_baseline_v1.json",
+  "required_document_metadata_fields": [
+    "writer_id",
+    "writer_identity_confidence",
+    "period",
+    "region",
+    "source_tradition",
+    "manuscript_type",
+    "scan_quality",
+    "pen_ink",
+    "writing_quality",
+    "known_style",
+    "style_verified",
+    "style_sample_count_inspected",
+    "style_evidence_source",
+    "language_verification_note",
+    "contains_personal_data",
+    "access_control_policy",
+    "transcription_policy_id"
+  ],
+  "allowed_training_streams": [
+    "primary"
+  ],
+  "exclude_special_token_lines_from_ctc": true,
+  "marginalia_status": "deferred_to_future_work",
+  "policy_notes": [
+    "Style and source-tradition separation: keep ar_naskh, ar_ruqah, ar_maghrebi, ar_thuluth, and ar_kufic distinguishable in metadata and evaluate each style separately when sample size permits.",
+    "Do not infer a handwriting style from a single ambiguous sample: style_verified=true requires colophon/catalog attestation or multi-folio paleographic inspection (style_sample_count_inspected >= 2); otherwise keep unverified_arabic_style with style_verified=false.",
+    "Paleographic separation: Arabic Ruq'ah ('ar_ruqah') and Ottoman Rik'a ('ottoman_rika') are NOT merged; Ottoman scripts and styles are rejected in ar_handwritten.",
+    "Do not assume printed Arabic OCR performance (ar_modern_print or ar_historical_print) transfers to Arabic handwriting.",
+    "Diplomatic transcription (ar_htr_diplomatic_v1): preserve exact logical Unicode order, visible harakat, hamza forms, letter variants, Maghrebi feh/qaf (ڢ ڧ), unpointed rasm (ٮ ٯ ں), abbreviations, and SPECIAL_TOKENS_V1 verbatim in text_raw; never restore missing dots, vowels, or words from linguistic context.",
+    "Keep text_raw strictly separate from text_normalized (ar_historical_norm_v1 NFC), text_search (diacritic-stripped), and text_search_historical_folded.",
+    "Ensure line crops retain dots and diacritics above and below the baseline without character-by-character segmentation; preserve image orientation and use RTL CNN feature-sequence reversal inside CRNN (no horizontal/vertical flips).",
+    "Any style without sufficient verified writer/line data (such as ar_thuluth or ar_kufic, or small/synthetic cohorts) must be explicitly marked unsupported or experimental."
+  ]
+}

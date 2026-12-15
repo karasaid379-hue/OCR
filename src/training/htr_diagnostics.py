@@ -214,8 +214,9 @@ def render_htr_training_diagnostics_markdown(report: dict[str, Any]) -> str:
     """Render training instability and class-imbalance diagnostics to Markdown."""
     inst = report["instability"]
     imb = report["class_imbalance"]
+    phase_lbl = "Phase P11" if report.get("profile_id") == "ar_handwritten" else "Phase P10"
     lines: list[str] = [
-        f"# MIRAS OCR Phase P10 Training Instability & Class-Imbalance Diagnostics (`{report['run_name']}`)",
+        f"# MIRAS OCR {phase_lbl} Training Instability & Class-Imbalance Diagnostics (`{report['run_name']}`)",
         "",
         f"- **Profile:** `{report['profile_id']}`",
         f"- **Epochs Completed:** {inst['epochs_completed']}",

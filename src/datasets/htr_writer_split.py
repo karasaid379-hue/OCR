@@ -1,37 +1,48 @@
-"""Writer-aware HTR dataset split preflight, regime classification, and audit builder (P10)."""
+"""Writer-aware HTR dataset split preflight, regime classification, and audit builder (P10 & P11)."""
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import random
 from typing import TYPE_CHECKING, Any
 
+from src.datasets.arabic_htr_audit import (
+    ArabicHTRMetadataBundle,
+    classify_arabic_htr_style_support,
+    enforce_arabic_htr_style_scope_gate,
+)
 from src.datasets.exceptions import InsufficientSplitClustersError
 from src.datasets.ottoman_htr_audit import (
     OttomanHTRMetadataBundle,
     enforce_htr_style_scope_gate,
 )
 from src.datasets.profiles import ProfileRegistry
+from src.datasets.schemas import validate_dataset_split_manifest
 from src.datasets.source_registry import SourceRegistry
 from src.datasets.splitter import (
     SPLIT_NAMES,
     SplitConfig,
     build_leakage_safe_split_manifest,
     save_split_manifest,
+    verify_no_split_leakage,
 )
 
 if TYPE_CHECKING:
     from src.annotation.models import PageAnnotationDocument
 
 WRITER_SPLIT_AUDIT_SCHEMA_VERSION = "p10_writer_split_audit_v1"
+ARABIC_WRITER_SPLIT_AUDIT_SCHEMA_VERSION = "p11_ar_writer_split_audit_v1"
 
 
 @dataclass(frozen=True)
 class WriterAwareHTRSplitResult:
-    """Result of building an Ottoman HTR split manifest and its writer-regime audit."""
+    """Result of building an HTR split manifest and its writer-regime audit."""
 
     manifest: dict[str, Any]
     audit: dict[str, Any]
@@ -46,11 +57,132 @@ def _is_known_writer(writer_id: str | None) -> bool:
     return bool(clean) and clean.lower() != "unknown"
 
 
+def _stratify_manifest_clusters_by_style(
+    manifest: dict[str, Any],
+    *,
+    ratios: dict[str, float],
+    random_seed: int,
+    text_modality: str,
+    writer_grouping: str,
+) -> dict[str, Any]:
+    """Re-assign whole leakage-free clusters per handwriting style without ever splitting a cluster."""
+    all_entries: list[dict[str, Any]] = []
+    for s_name in SPLIT_NAMES:
+        all_entries.extend(manifest["splits"][s_name])
+
+    entries_by_cluster: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for entry in all_entries:
+        entries_by_cluster[str(entry["cluster_id"])].append(entry)
+
+    clusters_by_style: dict[str, list[tuple[str, list[dict[str, Any]]]]] = defaultdict(list)
+    for cid in sorted(entries_by_cluster):
+        items = entries_by_cluster[cid]
+        style_counts = Counter(
+            str(it.get("handwriting_style") or "unverified_arabic_style") for it in items
+        )
+        dom_style = sorted(style_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        clusters_by_style[dom_style].append((cid, items))
+
+    if len(clusters_by_style) <= 1:
+        return manifest
+
+    active_splits = [s for s in SPLIT_NAMES if ratios[s] > 0.0]
+    rng = random.Random(random_seed)
+    assigned_clusters: dict[str, list[tuple[str, list[dict[str, Any]]]]] = {
+        s: [] for s in SPLIT_NAMES
+    }
+
+    for style in sorted(clusters_by_style):
+        group = clusters_by_style[style]
+        tie_breakers = {cid: rng.random() for cid, _ in group}
+        ordered = sorted(
+            group,
+            key=lambda item: (-len(item[1]), tie_breakers[item[0]], item[0]),
+        )
+        n_clusters = len(ordered)
+
+        if n_clusters >= len(active_splits):
+            tot_style_lines = sum(len(it[1]) for it in ordered)
+            target_style = {s: ratios[s] * tot_style_lines for s in SPLIT_NAMES}
+            cur_style = {s: 0 for s in SPLIT_NAMES}
+            style_assigned = {s: 0 for s in SPLIT_NAMES}
+            for idx, item in enumerate(ordered):
+                clusters_left = n_clusters - idx - 1
+                empty_active = [s for s in active_splits if style_assigned[s] == 0]
+                if empty_active and clusters_left < len(empty_active):
+                    chosen = max(
+                        empty_active,
+                        key=lambda s: (target_style[s] - cur_style[s], ratios[s]),
+                    )
+                else:
+                    chosen = max(
+                        active_splits,
+                        key=lambda s: (target_style[s] - cur_style[s], ratios[s], -cur_style[s]),
+                    )
+                assigned_clusters[chosen].append(item)
+                cur_style[chosen] += len(item[1])
+                style_assigned[chosen] += 1
+        elif n_clusters == 2 and "train" in active_splits and "test" in active_splits:
+            # Small 2-writer experimental cohort: 1 writer in train, 1 unseen writer in test.
+            assigned_clusters["train"].append(ordered[0])
+            assigned_clusters["test"].append(ordered[1])
+        else:
+            # 1-writer cohort: hold out in test if active, else fallback to first active split.
+            fallback_split = "test" if "test" in active_splits else active_splits[0]
+            for item in ordered:
+                assigned_clusters[fallback_split].append(item)
+
+    new_splits: dict[str, list[dict[str, Any]]] = {s: [] for s in SPLIT_NAMES}
+    split_cluster_counts: dict[str, int] = {}
+    split_page_counts: dict[str, int] = {}
+    split_line_counts: dict[str, int] = {}
+
+    for s_name in SPLIT_NAMES:
+        cids_sorted = sorted(assigned_clusters[s_name], key=lambda item: item[0])
+        split_cluster_counts[s_name] = len(cids_sorted)
+        pages_seen: set[str] = set()
+        for _, items in cids_sorted:
+            ordered_items = sorted(items, key=lambda it: (str(it["page_id"]), int(it["order_index"]), str(it["line_id"])))
+            for it in ordered_items:
+                pages_seen.add(str(it["page_id"]))
+                new_splits[s_name].append(dict(it))
+        split_page_counts[s_name] = len(pages_seen)
+        split_line_counts[s_name] = len(new_splits[s_name])
+
+    verify_no_split_leakage(
+        new_splits,
+        split_granularity=manifest["split_granularity"],
+        text_modality=text_modality,
+        near_duplicate_hamming_threshold=int(manifest["near_duplicate_hamming_threshold"]),
+        enforce_writer_disjoint=(writer_grouping == "enforce"),
+    )
+
+    updated = dict(manifest)
+    updated["splits"] = new_splits
+    updated["summary"] = {
+        **manifest["summary"],
+        "split_cluster_counts": split_cluster_counts,
+        "split_page_counts": split_page_counts,
+        "split_line_counts": split_line_counts,
+    }
+    core = {
+        k: v
+        for k, v in updated.items()
+        if k not in ("created_at_utc", "manifest_content_sha256")
+    }
+    updated["manifest_content_sha256"] = sha256(
+        json.dumps(core, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    validate_dataset_split_manifest(updated)
+    return updated
+
+
 def build_writer_aware_htr_splits(
     page_docs: Sequence[PageAnnotationDocument],
     source_registry: SourceRegistry,
-    htr_metadata: OttomanHTRMetadataBundle,
+    htr_metadata: OttomanHTRMetadataBundle | ArabicHTRMetadataBundle,
     *,
+    profile_id: str = "ottoman_handwritten",
     dataset_version: str = "v0.1.0",
     handwriting_style_filter: str | None = None,
     train_ratio: float = 0.70,
@@ -71,17 +203,23 @@ def build_writer_aware_htr_splits(
     manifest_output_path: str | Path | None = None,
     audit_output_path: str | Path | None = None,
 ) -> WriterAwareHTRSplitResult:
-    """Build an Ottoman HTR split manifest with style-scope gating and explicit writer-regime labeling."""
+    """Build an HTR split manifest (P10 Ottoman or P11 Arabic) with style-scope gating and writer-regime audit."""
     from src.annotation.policy import AnnotationType, ReviewStatus
 
     prof_reg = profile_registry or ProfileRegistry.from_yaml_file()
+    canonical_profile, _ = prof_reg.resolve_profile_id(profile_id, allow_aliases=True)
+    if canonical_profile not in ("ottoman_handwritten", "ar_handwritten"):
+        raise ValueError(
+            f"build_writer_aware_htr_splits supports 'ottoman_handwritten' or 'ar_handwritten'; got {profile_id!r}."
+        )
+
     ratios = {"train": train_ratio, "val": val_ratio, "test": test_ratio}
     active_splits = [s for s in SPLIT_NAMES if ratios[s] > 0.0]
 
-    # Pre-scan eligible ottoman_handwritten pages to inspect writer availability and document IDs.
+    # Pre-scan eligible pages for the target HTR profile to inspect writer availability and document IDs.
     eligible_pages: list[PageAnnotationDocument] = []
     for pg in page_docs:
-        if pg.profile_id != "ottoman_handwritten":
+        if pg.profile_id != canonical_profile:
             continue
         if handwriting_style_filter is not None and pg.handwriting_style != handwriting_style_filter:
             continue
@@ -116,13 +254,30 @@ def build_writer_aware_htr_splits(
             eligible_pages.append(pg)
 
     included_doc_ids = sorted({pg.document_id for pg in eligible_pages})
-    style_warnings = list(
-        enforce_htr_style_scope_gate(
-            htr_metadata,
-            included_document_ids=included_doc_ids,
-            allow_synthetic_pipeline_validation=allow_synthetic_pipeline_validation,
+    if canonical_profile == "ar_handwritten":
+        if not isinstance(htr_metadata, ArabicHTRMetadataBundle):
+            raise TypeError(
+                "ar_handwritten requires an ArabicHTRMetadataBundle from validate_arabic_htr_document_metadata."
+            )
+        style_warnings = list(
+            enforce_arabic_htr_style_scope_gate(
+                htr_metadata,
+                included_document_ids=included_doc_ids,
+                allow_synthetic_pipeline_validation=allow_synthetic_pipeline_validation,
+            )
         )
-    )
+    else:
+        if not isinstance(htr_metadata, OttomanHTRMetadataBundle):
+            raise TypeError(
+                "ottoman_handwritten requires an OttomanHTRMetadataBundle from validate_ottoman_htr_document_metadata."
+            )
+        style_warnings = list(
+            enforce_htr_style_scope_gate(
+                htr_metadata,
+                included_document_ids=included_doc_ids,
+                allow_synthetic_pipeline_validation=allow_synthetic_pipeline_validation,
+            )
+        )
 
     known_writers = sorted({str(pg.writer_id).strip() for pg in eligible_pages if _is_known_writer(pg.writer_id)})
     unknown_writer_pages = [pg.page_id for pg in eligible_pages if not _is_known_writer(pg.writer_id)]
@@ -164,7 +319,7 @@ def build_writer_aware_htr_splits(
         )
 
     cfg = SplitConfig(
-        profile_id="ottoman_handwritten",
+        profile_id=canonical_profile,
         dataset_version=dataset_version,
         handwriting_style_filter=handwriting_style_filter,
         train_ratio=train_ratio,
@@ -188,16 +343,31 @@ def build_writer_aware_htr_splits(
         page_dhashes=page_dhashes,
         work_group_by_doc=work_group_by_doc,
     )
-    # Merge style/regime warnings cleanly into manifest warnings without breaking content hash contract
-    # (note: manifest_content_sha256 was computed inside build_leakage_safe_split_manifest, so keep manifest untouched
-    #  and place full regime audit in writer_split_audit.json).
+    if canonical_profile == "ar_handwritten" and handwriting_style_filter is None:
+        manifest = _stratify_manifest_clusters_by_style(
+            manifest,
+            ratios=ratios,
+            random_seed=random_seed,
+            text_modality="handwritten",
+            writer_grouping=writer_grouping,
+        )
+
     writers_by_split: dict[str, list[str]] = {}
+    styles_by_split: dict[str, dict[str, int]] = {}
     for s_name in SPLIT_NAMES:
         writers_by_split[s_name] = sorted(
             {
                 str(entry["writer_id"]) if _is_known_writer(entry.get("writer_id")) else "unknown"
                 for entry in manifest["splits"][s_name]
             }
+        )
+        styles_by_split[s_name] = dict(
+            sorted(
+                Counter(
+                    str(entry.get("handwriting_style") or "unknown")
+                    for entry in manifest["splits"][s_name]
+                ).items()
+            )
         )
 
     overlapping_writers = sorted(
@@ -226,13 +396,22 @@ def build_writer_aware_htr_splits(
         )
 
     if htr_metadata.experiment_kind.startswith("synthetic_"):
-        banner_text += (
-            " | SYNTHETIC PSEUDO-HANDWRITING PIPELINE VALIDATION — NOT REAL OTTOMAN HTR ACCURACY."
-        )
+        if canonical_profile == "ar_handwritten":
+            banner_text += (
+                " | SYNTHETIC PSEUDO-HANDWRITING PIPELINE VALIDATION — NOT REAL ARABIC HTR ACCURACY."
+            )
+        else:
+            banner_text += (
+                " | SYNTHETIC PSEUDO-HANDWRITING PIPELINE VALIDATION — NOT REAL OTTOMAN HTR ACCURACY."
+            )
 
     audit: dict[str, Any] = {
-        "schema_version": WRITER_SPLIT_AUDIT_SCHEMA_VERSION,
-        "profile_id": "ottoman_handwritten",
+        "schema_version": (
+            ARABIC_WRITER_SPLIT_AUDIT_SCHEMA_VERSION
+            if canonical_profile == "ar_handwritten"
+            else WRITER_SPLIT_AUDIT_SCHEMA_VERSION
+        ),
+        "profile_id": canonical_profile,
         "dataset_version": dataset_version,
         "manifest_content_sha256": manifest["manifest_content_sha256"],
         "split_policy": manifest["split_policy"],
@@ -242,11 +421,26 @@ def build_writer_aware_htr_splits(
         "experiment_kind": htr_metadata.experiment_kind,
         "style_scope_decision": htr_metadata.style_scope_decision.to_dict(),
         "writers_by_split": writers_by_split,
+        "styles_by_split": styles_by_split,
         "overlapping_writers_across_splits": overlapping_writers,
         "unknown_writer_page_count": len(unknown_writer_pages),
         "unknown_writer_page_ids": sorted(unknown_writer_pages),
         "warnings": list(dict.fromkeys([*manifest.get("warnings", []), *regime_warnings])),
     }
+    if canonical_profile == "ar_handwritten":
+        assert isinstance(htr_metadata, ArabicHTRMetadataBundle)
+        audit["style_support_matrix"] = classify_arabic_htr_style_support(
+            htr_metadata,
+            manifest=manifest,
+        )
+        trad_by_split: dict[str, dict[str, int]] = {}
+        for s_name in SPLIT_NAMES:
+            trad_cnt: Counter[str] = Counter()
+            for entry in manifest["splits"][s_name]:
+                drec = htr_metadata.documents.get(str(entry["document_id"]))
+                trad_cnt[drec.source_tradition if drec else "unknown"] += 1
+            trad_by_split[s_name] = dict(sorted(trad_cnt.items()))
+        audit["source_traditions_by_split"] = trad_by_split
 
     saved_manifest_path: Path | None = None
     saved_audit_path: Path | None = None

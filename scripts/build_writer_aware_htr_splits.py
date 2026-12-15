@@ -1,4 +1,4 @@
-"""CLI to build writer-aware, style-gated Ottoman HTR split manifests and audit sidecars (P10)."""
+"""CLI to build writer-aware, style-gated HTR split manifests and audit sidecars (P10 & P11)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,10 @@ from src.annotation import (  # noqa: E402
     build_derived_texts_for_line,
     load_page_annotations,
 )
+from src.datasets.arabic_htr_audit import (  # noqa: E402
+    load_and_validate_arabic_htr_document_metadata,
+    validate_arabic_htr_document_metadata,
+)
 from src.datasets.exceptions import DatasetGovernanceError, InsufficientSplitClustersError  # noqa: E402
 from src.datasets.htr_writer_split import build_writer_aware_htr_splits  # noqa: E402
 from src.datasets.ottoman_htr_audit import (  # noqa: E402
@@ -46,6 +50,7 @@ def _configure_stdio() -> None:
 
 def _make_htr_page(
     *,
+    profile_id: str = "ottoman_handwritten",
     source_id: str,
     document_id: str,
     page_id: str,
@@ -55,7 +60,7 @@ def _make_htr_page(
     sha_char: str,
 ) -> PageAnnotationDocument:
     reg = ProfileRegistry.from_yaml_file()
-    spec = reg.get("ottoman_handwritten", allow_aliases=False)
+    spec = reg.get(profile_id, allow_aliases=False)
     norm, srch, toks, unc = build_derived_texts_for_line(
         text,
         profile_id=spec.profile_id,
@@ -272,18 +277,102 @@ def run_self_test() -> int:
         assert res_seen.manifest["split_policy"] == "document_dhash_cluster_writer_seen_v1"
         assert "WRITER-SEEN" in res_seen.audit["banner_text"]
 
-    print("[PASS] Phase P10 writer-aware HTR split builder self-test passed.")
+        # 4. Phase P11 Arabic HTR multi-style writer-disjoint split & support classification
+        ar_rows = [
+            header,
+            "src_ar_htr_ok,ar_handwritten,archival_fixture,Arabic Naskh Fixture,Unknown,Archive,1850,ar,Arab,handwritten,ar_naskh,true,s_ar1,local://ar1,2026-12-15,approved,CC0-1.0,annotation;non_commercial_research_training,false,public_open,None,paleographer_ar_01,2026-12-15,Approved",
+        ]
+        ar_csv = tmp_dir / "ar_reg.csv"
+        ar_csv.write_text("\n".join(ar_rows) + "\n", encoding="utf-8")
+        ar_reg = SourceRegistry.from_csv(ar_csv)
+
+        def _ar_doc_rec(did: str, wid: str, st: str) -> dict[str, object]:
+            return {
+                "document_id": did,
+                "source_id": "src_ar_htr_ok",
+                "profile_id": "ar_handwritten",
+                "language_code": "ar",
+                "script_code": "Arab",
+                "writer_id": wid,
+                "writer_identity_confidence": "verified_by_source",
+                "period": "19th_c",
+                "region": "cairo",
+                "source_tradition": "mashriqi_naskh_codex",
+                "manuscript_type": "codex_treatise",
+                "scan_quality": "clean_300dpi",
+                "pen_ink": "reed_pen_black",
+                "writing_quality": "clear",
+                "known_style": st,
+                "style_verified": True,
+                "style_sample_count_inspected": 3,
+                "style_evidence_source": "multi_folio_paleographic_review",
+                "language_verification_note": "Verified Arabic codex.",
+                "contains_personal_data": False,
+                "access_control_policy": "public_open",
+                "transcription_policy_id": "ar_htr_diplomatic_v1",
+            }
+
+        ar_meta = validate_arabic_htr_document_metadata(
+            {
+                "schema_version": "p11_ar_htr_document_metadata_v1",
+                "profile_id": "ar_handwritten",
+                "experiment_kind": "real_archival_test",
+                "warning": "test",
+                "style_scope_decision": {
+                    "style_policy": "stratified_multi_style",
+                    "primary_target_style": "ar_naskh",
+                    "included_styles": ["ar_naskh", "ar_ruqah"],
+                    "terminology_note": "ar_ruqah kept distinct from ottoman_rika.",
+                    "decision_status": "approved_by_paleographic_reviewer",
+                    "reviewer_id": "paleographer_ar_01",
+                    "decision_date": "2026-12-15",
+                    "evidence_notes": "Multi-folio check.",
+                },
+                "documents": {
+                    "da1": _ar_doc_rec("da1", "writer_01", "ar_naskh"),
+                    "da2": _ar_doc_rec("da2", "writer_02", "ar_naskh"),
+                    "da3": _ar_doc_rec("da3", "writer_03", "ar_naskh"),
+                    "da4": _ar_doc_rec("da4", "writer_04", "ar_ruqah"),
+                },
+            }
+        )
+        ar_pages = [
+            _make_htr_page(profile_id="ar_handwritten", source_id="src_ar_htr_ok", document_id="da1", page_id="pa1", writer_id="writer_01", handwriting_style="ar_naskh", text="كِتَابُ الْعِلْمِ", sha_char="e"),
+            _make_htr_page(profile_id="ar_handwritten", source_id="src_ar_htr_ok", document_id="da2", page_id="pa2", writer_id="writer_02", handwriting_style="ar_naskh", text="فَصْلٌ فِي الْأَدَبِ", sha_char="f"),
+            _make_htr_page(profile_id="ar_handwritten", source_id="src_ar_htr_ok", document_id="da3", page_id="pa3", writer_id="writer_03", handwriting_style="ar_naskh", text="ذٰلِكَ الْبَيَانُ", sha_char="0"),
+            _make_htr_page(profile_id="ar_handwritten", source_id="src_ar_htr_ok", document_id="da4", page_id="pa4", writer_id="writer_04", handwriting_style="ar_ruqah", text="رِسَالَةٌ قَدِيمَةٌ", sha_char="1"),
+        ]
+        ar_res = build_writer_aware_htr_splits(
+            ar_pages,
+            ar_reg,
+            ar_meta,
+            profile_id="ar_handwritten",
+            manifest_output_path=tmp_dir / "ar_disjoint.json",
+            audit_output_path=tmp_dir / "ar_disjoint_audit.json",
+        )
+        assert ar_res.audit["profile_id"] == "ar_handwritten"
+        assert ar_res.audit["is_writer_disjoint"] is True
+        assert ar_res.audit["style_support_matrix"]["ar_thuluth"]["support_label"] == "unsupported"
+        assert ar_res.audit["style_support_matrix"]["ar_ruqah"]["support_label"] == "experimental"
+
+    print("[PASS] Phase P10/P11 writer-aware HTR split builder self-test passed.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
     parser = argparse.ArgumentParser(
-        description="Build style-gated, writer-aware Phase P10 Ottoman HTR split manifest & audit sidecar."
+        description="Build style-gated, writer-aware Phase P10/P11 HTR split manifest & audit sidecar."
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("ottoman_handwritten", "ar_handwritten"),
+        default="ottoman_handwritten",
+        help="HTR profile ID (default: ottoman_handwritten).",
     )
     parser.add_argument("--annotations-dir", type=Path, help="Directory with *.annotations.json files.")
     parser.add_argument("--registry", type=Path, default=DEFAULT_SOURCE_REGISTRY_PATH)
-    parser.add_argument("--document-metadata", type=Path, help="Path to p10_ottoman_htr_document_metadata_v1 JSON.")
+    parser.add_argument("--document-metadata", type=Path, help="Path to HTR document metadata JSON.")
     parser.add_argument("--output-manifest", type=Path, help="Output split manifest JSON path.")
     parser.add_argument("--output-audit", type=Path, default=None, help="Output writer_split_audit.json path.")
     parser.add_argument("--dataset-version", type=str, default="v0.1.0")
@@ -310,13 +399,17 @@ def main(argv: list[str] | None = None) -> int:
 
     page_docs = [load_page_annotations(p) for p in ann_files]
     registry = SourceRegistry.from_csv(args.registry)
-    htr_meta = load_and_validate_ottoman_htr_document_metadata(args.document_metadata)
+    if args.profile == "ar_handwritten":
+        htr_meta = load_and_validate_arabic_htr_document_metadata(args.document_metadata)
+    else:
+        htr_meta = load_and_validate_ottoman_htr_document_metadata(args.document_metadata)
     audit_path = args.output_audit or (args.output_manifest.parent / "writer_split_audit.json")
 
     res = build_writer_aware_htr_splits(
         page_docs,
         registry,
         htr_meta,
+        profile_id=args.profile,
         dataset_version=args.dataset_version,
         handwriting_style_filter=args.handwriting_style,
         train_ratio=args.train_ratio,

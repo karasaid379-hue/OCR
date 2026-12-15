@@ -306,11 +306,15 @@ def _select_examples(
             "confidence": round(s.confidence, 4) if s.confidence is not None else None,
             "access_control_policy": s.access_control_policy,
         }
-        if s.profile_id == "ottoman_handwritten":
+        if s.profile_id in ("ottoman_handwritten", "ar_handwritten"):
             payload["writer_id"] = s.writer_id
             payload["handwriting_style"] = s.handwriting_style
             payload["document_type"] = s.document_type
             payload["legibility"] = s.legibility
+        if s.profile_id == "ar_handwritten":
+            payload["source_tradition"] = s.source_tradition
+            payload["manuscript_type"] = s.manuscript_type
+            payload["dispute_status"] = s.dispute_status
         if is_arabic:
             payload["diacritics_status"] = s.diacritics_status
             payload["search_cer"] = round(
@@ -565,8 +569,10 @@ def build_error_analysis_report(
     is_arabic = normalization_policy_id.startswith("ar_") or normalization_policy_id.startswith("ottoman_") or any(
         s.profile_id.startswith("ar_") or s.profile_id.startswith("ottoman_") for s in samples
     )
-    is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
-        s.profile_id == "ar_historical_print" for s in samples
+    is_ar_htr = any(s.profile_id == "ar_handwritten" for s in samples)
+    is_historical_arabic = (not is_ar_htr) and (
+        normalization_policy_id == "ar_historical_norm_v1"
+        or any(s.profile_id == "ar_historical_print" for s in samples)
     )
     is_ottoman_htr = any(s.profile_id == "ottoman_handwritten" for s in samples)
     is_ottoman_print = (not is_ottoman_htr) and (
@@ -615,27 +621,42 @@ def build_error_analysis_report(
     )
     by_writer = (
         _group_metrics_raw(samples, lambda s: s.writer_id)
-        if is_ottoman_htr
+        if (is_ottoman_htr or is_ar_htr)
         else {}
     )
     by_handwriting_style = (
         _group_metrics_raw(samples, lambda s: s.handwriting_style)
-        if is_ottoman_htr
+        if (is_ottoman_htr or is_ar_htr)
         else {}
     )
     by_document_type = (
         _group_metrics_raw(samples, lambda s: s.document_type)
-        if is_ottoman_htr
+        if (is_ottoman_htr or is_ar_htr)
         else {}
     )
     by_legibility = (
         _group_metrics_raw(samples, lambda s: s.legibility)
-        if is_ottoman_htr
+        if (is_ottoman_htr or is_ar_htr)
         else {}
     )
     by_transcription_confidence = (
         _group_metrics_raw(samples, lambda s: s.transcription_confidence)
-        if is_ottoman_htr
+        if (is_ottoman_htr or is_ar_htr)
+        else {}
+    )
+    by_source_tradition = (
+        _group_metrics_raw(samples, lambda s: s.source_tradition)
+        if is_ar_htr
+        else {}
+    )
+    by_manuscript_type = (
+        _group_metrics_raw(samples, lambda s: s.manuscript_type)
+        if is_ar_htr
+        else {}
+    )
+    by_dispute_status = (
+        _group_metrics_raw(samples, lambda s: s.dispute_status)
+        if is_ar_htr
         else {}
     )
 
@@ -706,7 +727,9 @@ def build_error_analysis_report(
         search_cer = float(core_eval["overall"]["search_diacritic_insensitive"]["micro_cer"])
         assert arabic_analysis is not None
         mv = arabic_analysis["model_vs_annotation_inconsistency"]
-        if is_ottoman_htr:
+        if is_ar_htr:
+            charset_name = "ar_handwritten_v1"
+        elif is_ottoman_htr:
             charset_name = "ottoman_arabic_htr_v1"
         elif is_ottoman_print:
             charset_name = "ottoman_arabic_print_v1"
@@ -756,7 +779,7 @@ def build_error_analysis_report(
         grouped_metrics["by_diacritic_density"] = by_diacritic_density
     if is_ottoman_print:
         grouped_metrics["by_orthographic_pointing_regime"] = by_pointing_regime
-    if is_ottoman_htr:
+    if is_ottoman_htr or is_ar_htr:
         grouped_metrics["by_writer"] = by_writer
         grouped_metrics["by_handwriting_style"] = by_handwriting_style
         grouped_metrics["by_document_type"] = by_document_type
@@ -765,12 +788,17 @@ def build_error_analysis_report(
         grouped_metrics["by_diacritic_density"] = _group_metrics_raw(
             samples, lambda s: s.diacritic_density_bucket
         )
+    if is_ar_htr:
+        grouped_metrics["by_source_tradition"] = by_source_tradition
+        grouped_metrics["by_manuscript_type"] = by_manuscript_type
+        grouped_metrics["by_dispute_status"] = by_dispute_status
 
     report: dict[str, Any] = {
         "split_name": split_name,
         "is_historical_arabic": is_historical_arabic,
         "is_ottoman_print": is_ottoman_print,
         "is_ottoman_htr": is_ottoman_htr,
+        "is_ar_htr": is_ar_htr,
         "evaluation": core_eval,
         "grouped_raw_metrics": grouped_metrics,
         "character_errors": char_analysis,
@@ -811,6 +839,22 @@ def build_error_analysis_report(
             writer_split_audit=writer_split_audit,
             experiment_kind=experiment_kind,
         )
+    if is_ar_htr:
+        from src.evaluation.arabic_htr_analysis import (
+            build_ar_htr_dispute_and_failure_gallery,
+            build_ar_htr_stratified_report,
+        )
+
+        report["ar_htr_analysis"] = build_ar_htr_stratified_report(
+            samples,
+            writer_split_audit=writer_split_audit,
+            experiment_kind=experiment_kind,
+        )
+        report["ar_htr_dispute_gallery"] = build_ar_htr_dispute_and_failure_gallery(
+            samples,
+            writer_split_audit=writer_split_audit,
+            experiment_kind=experiment_kind,
+        )
     return report
 
 
@@ -835,9 +879,12 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
     ar = report.get("arabic_error_analysis")
     is_arabic = ar is not None
     is_historical_arabic = bool(report.get("is_historical_arabic"))
+    is_ar_htr = bool(report.get("is_ar_htr"))
     is_ottoman_htr = bool(report.get("is_ottoman_htr"))
     is_ottoman_print = bool(report.get("is_ottoman_print")) and not is_ottoman_htr
-    if is_ottoman_htr:
+    if is_ar_htr:
+        phase_label = "Phase P11 Arabic Handwritten (HTR)"
+    elif is_ottoman_htr:
         phase_label = "Phase P10 Ottoman Turkish Handwritten (HTR)"
     elif is_ottoman_print:
         phase_label = "Phase P09 Ottoman Turkish Printed (Matbu)"
@@ -856,6 +903,11 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
         for banner in report["htr_analysis"].get("banners", []):
             lines.append(f"> **NOTICE:** {banner}")
         if report["htr_analysis"].get("banners"):
+            lines.append("")
+    if is_ar_htr and report.get("ar_htr_analysis"):
+        for banner in report["ar_htr_analysis"].get("banners", []):
+            lines.append(f"> **NOTICE:** {banner}")
+        if report["ar_htr_analysis"].get("banners"):
             lines.append("")
     lines.extend([
         "## 1. Metric Definitions & Normalization Separation",
@@ -1010,6 +1062,35 @@ def render_error_analysis_markdown(report: dict[str, Any]) -> str:
 
         lines.extend(["", "## 7F. HTR Error-Type Separation Summary", ""])
         for err_cat, err_m in htr_a.get("error_type_breakdown", {}).items():
+            lines.append(
+                f"- `{err_cat}`: lines={err_m['line_count']}, raw_micro_cer={err_m['micro_cer']:.4f}"
+            )
+
+    if is_ar_htr and report.get("ar_htr_analysis"):
+        ar_htr_a = report["ar_htr_analysis"]
+        for title, key in (
+            ("7A. Arabic HTR Error Breakdown by Writer (Pseudonymous)", "by_writer"),
+            ("7B. Arabic HTR Error Breakdown by Handwriting Style", "by_handwriting_style"),
+            ("7C. Arabic HTR Error Breakdown by Source Tradition", "by_source_tradition"),
+            ("7D. Arabic HTR Error Breakdown by Line Legibility", "by_legibility"),
+            ("7E. Arabic HTR Error Breakdown by Manuscript Type", "by_manuscript_type"),
+            ("7F. Arabic HTR Error Breakdown by Dispute Status", "by_dispute_status"),
+        ):
+            lines.extend(["", f"## {title}", ""])
+            rows = list(grouped.get(key, {}).items())
+            if rows:
+                lines.extend(_md_metrics_table(rows))
+            else:
+                lines.append("_No samples in this grouping._")
+
+        lines.extend(["", "## 7G. Arabic HTR Style Support & Error-Type Summary", ""])
+        for st_name, st_info in ar_htr_a.get("style_support_matrix", {}).items():
+            lines.append(
+                f"- `{st_name}`: `support_label={st_info.get('support_label')}` "
+                f"(`{st_info.get('status')}`) — {st_info.get('reason', '')}"
+            )
+        lines.append("")
+        for err_cat, err_m in ar_htr_a.get("error_type_breakdown", {}).items():
             lines.append(
                 f"- `{err_cat}`: lines={err_m['line_count']}, raw_micro_cer={err_m['micro_cer']:.4f}"
             )

@@ -26,6 +26,8 @@ from src.datasets.validation import ResolvedLineRecord, validate_split_manifest_
 from src.evaluation import (  # noqa: E402
     EvaluatedLineSample,
     aggregate_line_metrics,
+    build_ar_htr_dispute_and_failure_gallery,
+    build_ar_htr_stratified_report,
     build_error_analysis_report,
     build_evaluated_line_sample,
     build_historical_error_gallery,
@@ -34,6 +36,8 @@ from src.evaluation import (  # noqa: E402
     build_ottoman_error_gallery,
     compute_line_metrics,
     redact_non_public_line_dict,
+    render_ar_htr_dispute_gallery_markdown,
+    render_ar_htr_stratified_markdown,
     render_error_analysis_markdown,
     render_historical_error_gallery_markdown,
     render_htr_ambiguity_gallery_markdown,
@@ -142,13 +146,19 @@ def _evaluate_split_with_recipe(
                         handwriting_style=str(
                             entry.get("handwriting_style") or dmeta.get("known_style") or "unspecified"
                         ),
-                        document_type=str(dmeta.get("document_type", "unspecified")),
+                        source_tradition=str(dmeta.get("source_tradition", "unspecified")),
+                        manuscript_type=str(dmeta.get("manuscript_type", "unspecified")),
+                        document_type=str(dmeta.get("document_type", dmeta.get("manuscript_type", "unspecified"))),
                         legibility=str(lmeta.get("legibility", "unspecified")),
                         transcription_confidence=str(lmeta.get("transcription_confidence", "unspecified")),
                         reviewer_ambiguity_flag=bool(lmeta.get("reviewer_ambiguity_flag", False)),
                         contains_abbreviation=bool(lmeta.get("contains_abbreviation", False)),
                         contains_insertion=bool(lmeta.get("contains_insertion", False)),
                         contains_deletion=bool(lmeta.get("contains_deletion", False)),
+                        dispute_status=str(lmeta.get("dispute_status", "none")),
+                        disputed_candidate_readings=tuple(
+                            str(c) for c in (lmeta.get("disputed_candidate_readings") or [])  # type: ignore[union-attr]
+                        ),
                         access_control_policy=str(dmeta.get("access_control_policy", "public_open")),
                     )
                 )
@@ -446,6 +456,45 @@ def evaluate_checkpoint_on_manifest(
                 )
                 (output_dir / "htr_ambiguity_gallery.md").write_text(
                     render_htr_ambiguity_gallery_markdown(htr_gallery, split_name=split_name),
+                    encoding="utf-8",
+                )
+            elif recognizer.config.profile_id == "ar_handwritten":
+                crop_rel_map = {
+                    (
+                        str(item["document_id"]),
+                        str(item["page_id"]),
+                        str(item["line_id"]),
+                    ): str(item["crop_rel_path"])
+                    for item in preview_records
+                    if item.get("crop_rel_path") and item.get("crop_rel_path") != "[REDACTED_NON_PUBLIC_SOURCE]"
+                }
+                ar_htr_strat = build_ar_htr_stratified_report(
+                    primary_samples,
+                    writer_split_audit=writer_split_audit,
+                    experiment_kind=experiment_kind,
+                )
+                ar_htr_gallery = build_ar_htr_dispute_and_failure_gallery(
+                    primary_samples,
+                    crop_paths_by_line=crop_rel_map,
+                    writer_split_audit=writer_split_audit,
+                    experiment_kind=experiment_kind,
+                )
+                report["ar_htr_analysis"] = ar_htr_strat
+                report["ar_htr_dispute_gallery"] = ar_htr_gallery
+                eval_json.write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "ar_htr_analysis.json").write_text(
+                    json.dumps(ar_htr_strat, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                (output_dir / "ar_htr_stratified_report.md").write_text(
+                    render_ar_htr_stratified_markdown(ar_htr_strat, split_name=split_name),
+                    encoding="utf-8",
+                )
+                (output_dir / "ar_htr_dispute_and_failure_gallery.md").write_text(
+                    render_ar_htr_dispute_gallery_markdown(ar_htr_gallery, split_name=split_name),
                     encoding="utf-8",
                 )
 

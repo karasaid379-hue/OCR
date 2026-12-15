@@ -375,6 +375,8 @@ class EvaluatedLineSample:
     orthographic_pointing_regime: str = "unspecified"
     writer_id: str = "unspecified"
     handwriting_style: str = "unspecified"
+    source_tradition: str = "unspecified"
+    manuscript_type: str = "unspecified"
     document_type: str = "unspecified"
     legibility: str = "unspecified"
     transcription_confidence: str = "unspecified"
@@ -382,6 +384,8 @@ class EvaluatedLineSample:
     contains_abbreviation: bool = False
     contains_insertion: bool = False
     contains_deletion: bool = False
+    dispute_status: str = "none"
+    disputed_candidate_readings: tuple[str, ...] = ()
     access_control_policy: str = "public_open"
 
     def to_dict(self) -> dict[str, Any]:
@@ -428,7 +432,7 @@ class EvaluatedLineSample:
             payload["diacritic_density_bucket"] = self.diacritic_density_bucket
         if self.profile_id == "ottoman_print" or self.orthographic_pointing_regime != "unspecified":
             payload["orthographic_pointing_regime"] = self.orthographic_pointing_regime
-        if self.profile_id == "ottoman_handwritten" or self.writer_id != "unspecified":
+        if self.profile_id in ("ottoman_handwritten", "ar_handwritten") or self.writer_id != "unspecified":
             payload["writer_id"] = self.writer_id
             payload["handwriting_style"] = self.handwriting_style
             payload["document_type"] = self.document_type
@@ -439,6 +443,15 @@ class EvaluatedLineSample:
             payload["contains_insertion"] = self.contains_insertion
             payload["contains_deletion"] = self.contains_deletion
             payload["access_control_policy"] = self.access_control_policy
+        if (
+            self.profile_id == "ar_handwritten"
+            or self.source_tradition != "unspecified"
+            or self.dispute_status != "none"
+        ):
+            payload["source_tradition"] = self.source_tradition
+            payload["manuscript_type"] = self.manuscript_type
+            payload["dispute_status"] = self.dispute_status
+            payload["disputed_candidate_readings"] = list(self.disputed_candidate_readings)
         return payload
 
 
@@ -464,6 +477,8 @@ def build_evaluated_line_sample(
     orthographic_pointing_regime: str = "unspecified",
     writer_id: str = "unspecified",
     handwriting_style: str = "unspecified",
+    source_tradition: str = "unspecified",
+    manuscript_type: str = "unspecified",
     document_type: str = "unspecified",
     legibility: str = "unspecified",
     transcription_confidence: str = "unspecified",
@@ -471,6 +486,8 @@ def build_evaluated_line_sample(
     contains_abbreviation: bool = False,
     contains_insertion: bool = False,
     contains_deletion: bool = False,
+    dispute_status: str = "none",
+    disputed_candidate_readings: tuple[str, ...] = (),
     access_control_policy: str = "public_open",
 ) -> EvaluatedLineSample:
     """Create an ``EvaluatedLineSample`` computing separate raw, normalized, and search metrics."""
@@ -528,6 +545,8 @@ def build_evaluated_line_sample(
         orthographic_pointing_regime=orthographic_pointing_regime,
         writer_id=writer_id,
         handwriting_style=handwriting_style,
+        source_tradition=source_tradition,
+        manuscript_type=manuscript_type,
         document_type=document_type,
         legibility=legibility,
         transcription_confidence=transcription_confidence,
@@ -535,6 +554,8 @@ def build_evaluated_line_sample(
         contains_abbreviation=contains_abbreviation,
         contains_insertion=contains_insertion,
         contains_deletion=contains_deletion,
+        dispute_status=dispute_status,
+        disputed_candidate_readings=tuple(disputed_candidate_readings),
         access_control_policy=access_control_policy,
     )
 
@@ -603,8 +624,10 @@ def evaluate_line_predictions(
         normalize_arabic_alef_variants_for_search,
     )
 
-    is_historical_arabic = normalization_policy_id == "ar_historical_norm_v1" or any(
-        s.profile_id == "ar_historical_print" for s in samples
+    is_ar_htr = any(s.profile_id == "ar_handwritten" for s in samples)
+    is_historical_arabic = (not is_ar_htr) and (
+        normalization_policy_id == "ar_historical_norm_v1"
+        or any(s.profile_id == "ar_historical_print" for s in samples)
     )
     is_ottoman_htr = any(s.profile_id == "ottoman_handwritten" for s in samples)
     is_ottoman_print = (not is_ottoman_htr) and (
@@ -637,10 +660,12 @@ def evaluate_line_predictions(
             )
             for s in samples
         ]
-        if is_historical_arabic
+        if (is_historical_arabic or is_ar_htr)
         else []
     )
-    overall_hist_folded = aggregate_line_metrics(hist_folded_results) if is_historical_arabic else None
+    overall_hist_folded = (
+        aggregate_line_metrics(hist_folded_results) if (is_historical_arabic or is_ar_htr) else None
+    )
 
     ottoman_folded_results = (
         [
@@ -696,7 +721,17 @@ def evaluate_line_predictions(
     if overall_ottoman_folded is not None:
         arabic_tok_diag["search_ottoman_canonical_folded"] = overall_ottoman_folded.to_dict()
 
-    if is_ottoman_htr:
+    if is_ar_htr:
+        raw_policy_desc = (
+            "Exact diplomatic Arabic HTR (ar_htr_diplomatic_v1) UTF-8 code-point comparison on text_raw "
+            "preserving visible harakat, hamza/alef variants, ة/ه/ھ, ى/ي, Maghrebi ڢ/ڧ, dotless rasm (ٮ/ٯ/ں), "
+            "unexpanded abbreviations (اهـ, الخ), punctuation, and numerals."
+        )
+        norm_policy_desc = (
+            "Unicode NFC normalization + collapsed/trimmed ASCII spaces and tabs (ar_historical_norm_v1); "
+            "preserves visible harakat, tatweel, Maghrebi/dotless forms, hamza variants, ة/ه/ھ, and ى/ي."
+        )
+    elif is_ottoman_htr:
         raw_policy_desc = (
             "Exact diplomatic Ottoman HTR (ottoman_htr_diplomatic_v1) UTF-8 comparison on text_raw "
             "preserving Ottoman/Persian letters, unexpanded abbreviations, diacritics, punctuation, and numerals."

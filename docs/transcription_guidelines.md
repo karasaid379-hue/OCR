@@ -167,3 +167,46 @@ Every line in `p10_ottoman_htr_line_metadata_v1` records:
 
 - Store only pseudonymous `writer_id` identifiers (`^writer_[a-z0-9_]+$` or `"unknown"`); keep any real-person mapping outside the repository.
 - Mark modern or private manuscripts containing personal data with `contains_personal_data=true` and `access_control_policy="private_access_controlled"`. Restricted sources (`license_status="restricted"`) are excluded from annotation and training, and non-`public_open` line texts/crop paths are automatically redacted from generated evaluation reports and logs.
+
+---
+
+## 8. Phase P11 Addendum — Arabic Handwritten Text Recognition (`ar_htr_diplomatic_v1`)
+
+Arabic handwritten manuscripts (*makhtutat*), letters, scholarly commentaries, and modern/historical handwritten collections follow **diplomatic Arabic-script HTR transcription** (`ar_htr_diplomatic_v1`) with strict **style and source-tradition separation** (see [docs/p11_ar_handwritten_style_scope.md](p11_ar_handwritten_style_scope.md)).
+
+### 8.1. Style, Source-Tradition & Non-Transfer Boundaries
+
+1. **Distinguish Handwriting Styles & Traditions:** Record `handwriting_style` (`ar_naskh`, `ar_ruqah`, `ar_maghrebi`, `ar_thuluth`, `ar_kufic`, or `unverified_arabic_style`) and `source_tradition` separately per document. Never merge historical manuscripts (e.g., `AraMS-28k`, `OpenITI MAKHZAN`) with modern handwriting forms (`KHATT`) or printed OCR (`ar_modern_print`, `ar_historical_print`) into one undifferentiated corpus.
+2. **Do Not Infer Style from One Ambiguous Sample:** Never set `style_verified=true` from a single ambiguous line or isolated image. Style verification requires either an attested catalog/colophon record (`colophon_or_catalog`) or multi-folio paleographic inspection (`multi_folio_paleographic_review` with `style_sample_count_inspected >= 2`). Otherwise keep `unverified_arabic_style` with `style_verified=false`.
+3. **Arabic *Ruq'ah* $\neq$ Ottoman *Rik'a*:** Keep `ar_ruqah` (`language_code="ar"`) strictly separate from `ottoman_rika` (`language_code="ota"`, `ottoman_handwritten`).
+4. **Deferred Specialist Scopes:** Complex marginalia, interlinear gloss reading-order graphs, and specialist Uthmani Quranic manuscripts (`quran_mushaf_future`) remain outside `ar_handwritten` primary line training (`allowed_training_streams=["primary"]`, marginalia deferred to future work).
+
+### 8.2. Line-Level Crop & Margin Preservation Rules
+
+- Annotate **line-level crops** (`original_page` bounding boxes or polygons); character-by-character segmentation is **not** required.
+- Every line crop must include generous vertical and horizontal margin around ascenders, descenders, consonant dots (*i'jam*), and *harakat* above and below the baseline. Do **not** mirror or horizontally flip the page or line crop; RTL sequence ordering is handled inside the CRNN width-axis reversal.
+
+### 8.3. Diplomatic Unicode Transcription Policy (`text_raw`)
+
+1. **Exact Logical Unicode Order (`NFC`):** Type Arabic characters in logical reading order (right-to-left words stored in Unicode index order `0..N-1`). Never store presentation forms (`U+FB50..U+FEFF`) or manually reversed strings.
+2. **Explicit Diacritic (*Harakat*) Preservation:** When *harakat* (`ً ٌ ٍ َ ُ ِ ّ ْ ٓ ٔ ٕ ٰ`) are visibly written and in scope, preserve every visible mark verbatim in `text_raw` in canonical Unicode `NFC` order (`vowel` before `shadda` when combined), and record `diacritics_status` (`present`, `partial`, `absent`). Never silently strip or insert *harakat*.
+3. **Hamza, Letter Variants & Regional/Unpointed Forms (`ar_handwritten_v1`):**
+   - Preserve exact *hamza* carriers (`ء آ أ ؤ إ ئ ا`), `ة` vs. `ه` vs. `ھ`, and `ى` vs. `ي` verbatim.
+   - Preserve Maghrebi *feh* (`ڢ` `U+06A2`) and Maghrebi *qaf* (`ڧ` `U+06A7`) verbatim; never rewrite them to Mashriqi `ف`/`ق` in `text_raw` or `text_normalized`.
+   - Preserve genuinely dotless/unpointed manuscript letterforms (`ٮ` `U+066E`, `ٯ` `U+066F`, `ں` `U+06BA`) verbatim when dots are physically absent in the ink.
+4. **No Linguistic Restoration:** **Never** restore omitted consonant dots, unwritten *harakat*, or missing/damaged words from linguistic or theological context. If ink is ambiguous or absent, record `ٮ`/`ٯ`/`ں` (when genuinely unpointed) or `SPECIAL_TOKENS_V1` (`[[ILLEGIBLE]]`, `[[UNCERTAIN:<candidate>]]`, `[[LACUNA]]`, `[[STRIKE:<text>]]`, `[[INSERTION:<text>]]`, `[[SYMBOL]]`).
+5. **Abbreviations, Numerals & Mixed Punctuation:** Preserve classical scribal abbreviations (`اهـ`, `الخ`, `ص`), rubric stars (`٭`), *tatweel* (`ـ`), Eastern (`٠–٩`) vs. Western (`0–9`) numerals, and Arabic/Latin punctuation (`، ؛ ؟ ٭ « » . : - ( ) [ ] /`) verbatim. Set `contains_abbreviation=true` in `p11_ar_htr_line_metadata_v1`.
+6. **Non-Destructive Derived Fields (`ar_historical_norm_v1` vs. Search Variants):**
+   - `text_raw`: Verbatim diplomatic UTF-8 transcription.
+   - `text_normalized` (`ar_historical_norm_v1`): Unicode `NFC` + collapsed horizontal ASCII whitespace only; preserves *harakat*, *tatweel*, *hamza* forms, `ڢ ڧ ٮ ٯ ں`, `ة/ه`, `ى/ي`, and abbreviations.
+   - `text_search`: Strips *harakat* and *tatweel* only (for diacritic-insensitive retrieval/evaluation).
+   - `text_search_historical_folded`: Opt-in search helper folding `ڢ->ف`, `ڧ/ٯ->ق`, and `أ/إ/آ->ا` without ever guessing 5-way ambiguous `ٮ` or collapsing `ة/ه` and `ى/ي`.
+
+### 8.4. Human-Review Adjudication Procedure for Disputed Ground Truth
+
+When an annotator and a second reviewer disagree on a manuscript reading (e.g., faded dot placement, ambiguous *hamza* carrier, or partial *haraka*), follow this mandatory 5-step procedure recorded in `p11_ar_htr_line_metadata_v1` and `audit_trail`:
+1. **Flag Dispute:** Set `dispute_status = "disputed_pending_adjudication"`, record competing transcriptions in `disputed_candidate_readings` (preserving diplomatic Unicode in each candidate), and set `reviewer_ambiguity_flag = true`.
+2. **Isolate from Clean Recognition Counts:** Evaluation reports separate `disputed_ground_truth` lines from `recognition_error` lines so ground-truth disagreement is never misrepresented as pure neural-network failure.
+3. **Senior Paleographic Adjudication:** A senior paleographer (`adjudicator_id != annotator_id`) inspects the full uncropped folio context alongside the line crop (without guessing uninked letters).
+4. **Resolve or Retain Uncertainty:** Either select the paleographically attested reading (`dispute_status = "adjudicated"`, documenting rationale in `adjudication_notes` and logging a `CORRECTED` / `ACCEPTED` `AuditEvent`) OR mark the span explicitly with `[[UNCERTAIN:<candidate>]]` / `[[ILLEGIBLE]]` so `ExcludeSpecialTokenLines` removes it from CTC targets while retaining it in archival ground truth.
+5. **Privacy Redaction:** For `local_research_only` or `private_access_controlled` manuscripts, disputed texts and crop paths remain redacted (`[REDACTED_NON_PUBLIC_SOURCE]`) in all shared logs and evaluation galleries.

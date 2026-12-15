@@ -78,6 +78,7 @@ class DatasetValidationReport:
     historical_metadata_summary: dict[str, Any] = field(default_factory=dict)
     ottoman_metadata_summary: dict[str, Any] = field(default_factory=dict)
     ottoman_htr_metadata_summary: dict[str, Any] = field(default_factory=dict)
+    ar_htr_metadata_summary: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize validation report to a JSON-compatible dictionary."""
@@ -115,6 +116,7 @@ class DatasetValidationReport:
             "historical_metadata_summary": self.historical_metadata_summary,
             "ottoman_metadata_summary": self.ottoman_metadata_summary,
             "ottoman_htr_metadata_summary": self.ottoman_htr_metadata_summary,
+            "ar_htr_metadata_summary": self.ar_htr_metadata_summary,
             "geometry_summary": self.geometry_summary,
             "excluded_records_count": self.excluded_records_count,
             "warnings": list(self.warnings),
@@ -444,6 +446,14 @@ def validate_split_manifest_for_training(
             arabic_groups["ottoman_he_and_izafet_family"] = OTTOMAN_HE_IZAFET_FAMILY
             arabic_groups["htr_dotless_rasm_letters"] = frozenset("ٮٯں")
             arabic_groups["extended_arabic_indic_digits"] = frozenset(EXTENDED_ARABIC_INDIC_DIGITS)
+        elif canonical_profile == "ar_handwritten":
+            arabic_groups["historical_archaic_and_maghrebi_letters"] = (
+                ARABIC_HISTORICAL_ARCHAIC_LETTERS
+            )
+            arabic_groups["htr_dotless_rasm_letters"] = frozenset("ٮٯں")
+            arabic_groups["heh_doachashmee"] = frozenset({"ھ"})
+            arabic_groups["superscript_alef"] = frozenset({"\u0670"})
+            arabic_groups["historical_rubric_star"] = ARABIC_HISTORICAL_RUBRIC_SYMBOLS
         for grp_name, grp_chars in arabic_groups.items():
             tr_c = sum(char_counts_by_split["train"].get(c, 0) for c in grp_chars)
             va_c = sum(char_counts_by_split["val"].get(c, 0) for c in grp_chars)
@@ -580,6 +590,19 @@ def validate_split_manifest_for_training(
         )
         ottoman_htr_summary = summarize_ottoman_htr_metadata(htr_bundle)
 
+    ar_htr_summary: dict[str, Any] = {}
+    if canonical_profile == "ar_handwritten" and document_metadata_path is not None:
+        from src.datasets.arabic_htr_audit import (
+            load_and_validate_arabic_htr_document_metadata,
+            summarize_arabic_htr_metadata,
+        )
+
+        ar_htr_bundle = load_and_validate_arabic_htr_document_metadata(
+            document_metadata_path,
+            manifest_document_ids=all_docs,
+        )
+        ar_htr_summary = summarize_arabic_htr_metadata(ar_htr_bundle, manifest=payload)
+
     geometry_summary = {
         "orig_height_min": min(all_orig_heights) if all_orig_heights else 0,
         "orig_height_max": max(all_orig_heights) if all_orig_heights else 0,
@@ -626,6 +649,7 @@ def validate_split_manifest_for_training(
         historical_metadata_summary=historical_summary,
         ottoman_metadata_summary=ottoman_summary,
         ottoman_htr_metadata_summary=ottoman_htr_summary,
+        ar_htr_metadata_summary=ar_htr_summary,
     )
     return report, resolved_splits
 
@@ -776,6 +800,40 @@ def render_dataset_validation_markdown(report: DatasetValidationReport) -> str:
                 f"- **Access Control Policies:** `{hm_htr.get('by_access_control_policy', {})}`",
             ]
         )
+
+    if report.ar_htr_metadata_summary:
+        ar_htr = report.ar_htr_metadata_summary
+        ssd = ar_htr.get("style_scope_decision", {})
+        lines.extend(
+            [
+                "",
+                "### Arabic Handwritten (HTR) Provenance, Tradition & Style Support",
+                f"- **Experiment Kind:** `{ar_htr.get('experiment_kind', 'unspecified')}`",
+                f"- **Style Policy / Primary Target / Decision Status:** `{ssd.get('style_policy')}` / `{ssd.get('primary_target_style')}` / `{ssd.get('decision_status')}`",
+                f"- **Validated Arabic HTR Documents:** {ar_htr.get('document_count', 0)} (`distinct_writers={ar_htr.get('distinct_writers', 0)}`, `unknown_writer_docs={ar_htr.get('unknown_writer_documents', 0)}`)",
+                f"- **Known Styles:** `{ar_htr.get('by_known_style', {})}`",
+                f"- **Source Traditions:** `{ar_htr.get('by_source_tradition', {})}`",
+                f"- **Manuscript Types:** `{ar_htr.get('by_manuscript_type', {})}`",
+                f"- **Scan Qualities:** `{ar_htr.get('by_scan_quality', {})}`",
+                f"- **Access Control Policies:** `{ar_htr.get('by_access_control_policy', {})}`",
+            ]
+        )
+        sup_mat = ar_htr.get("style_support_matrix", {})
+        if sup_mat:
+            lines.extend(
+                [
+                    "",
+                    "| Style | Support Label | Status | Writers | Train | Val | Test | Notes |",
+                    "|---|---|---|---:|---:|---:|---:|---|",
+                ]
+            )
+            for st_name, st_info in sup_mat.items():
+                lc = st_info.get("split_line_counts", {})
+                lines.append(
+                    f"| `{st_name}` | `{st_info.get('support_label')}` | `{st_info.get('status')}` | "
+                    f"{st_info.get('distinct_writers', 0)} | {lc.get('train', 0)} | {lc.get('val', 0)} | {lc.get('test', 0)} | "
+                    f"{st_info.get('reason', '')} |"
+                )
 
     geom = report.geometry_summary
     lines.extend(

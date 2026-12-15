@@ -1,0 +1,28 @@
+{
+  "recipe_name": "ar_htr_line_adaptive_binarize",
+  "profile_id": "ar_handwritten",
+  "description": "Arabic HTR line preprocessing for faded ink and uneven parchment illumination: BT.601 grayscale + large-window Gaussian adaptive threshold (block_size=41, c_offset=12.0, sigma=10.0) without median filter or erosion.",
+  "expected_input_mode": null,
+  "steps": [
+    {
+      "operation": "rgb_to_grayscale",
+      "enabled": true,
+      "params": {
+        "alpha_policy": "composite_over_background",
+        "background_rgb": [255, 255, 255]
+      }
+    },
+    {
+      "operation": "adaptive_threshold",
+      "enabled": true,
+      "params": {
+        "block_size": 41,
+        "c_offset": 12.0,
+        "method": "gaussian",
+        "sigma": 10.0,
+        "border_mode": "reflect",
+        "polarity": "dark_ink_on_light"
+      }
+    }
+  ]
+}
