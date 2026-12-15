@@ -19,8 +19,9 @@ import uuid
 import numpy as np
 from PIL import Image
 
-from src.annotation.policy import AnnotationType, validate_raw_transcription
+from src.annotation.policy import AnnotationType, derive_normalized_and_search_text, validate_raw_transcription
 from src.annotation.storage import assert_not_in_raw_data, slice_line_crop_png_bytes
+from src.datasets.external_importers import extract_digital_pdf_page_lines
 from src.api.exceptions import (
     ApiGovernanceError,
     ApiNotFoundError,
@@ -870,9 +871,23 @@ class MirasAppService:
         line_id: str | None = None,
         bbox: list[int] | dict[str, Any] | None = None,
         resegment: bool = False,
+        extraction_mode: str = "ocr",
         progress_cb: Any = None,
     ) -> dict[str, Any]:
-        """Execute full-page or single-line CRNN inference and index results into SQLite FTS5."""
+        """Execute full-page/single-line CRNN OCR or native PDF text extraction and index into FTS5."""
+        clean_mode = (extraction_mode or "ocr").strip().lower()
+        if clean_mode not in ("ocr", "native_text"):
+            raise ApiValidationError(
+                f"Unsupported extraction_mode {extraction_mode!r}; expected 'ocr' or 'native_text'."
+            )
+
+        if clean_mode == "native_text":
+            return self._extract_native_pdf_lines_sync(
+                document_id=document_id,
+                page_id=page_id,
+                progress_cb=progress_cb,
+            )
+
         if progress_cb:
             progress_cb("Loading profile-bound CRNN checkpoint...")
 
@@ -1007,6 +1022,7 @@ class MirasAppService:
             pg["last_checkpoint_id"] = ckpt_entry.checkpoint_id
             pg["last_checkpoint_maturity"] = ckpt_entry.maturity_badge
             pg["last_preprocessing_recipe"] = recognizer.preprocessing_recipe
+            pg["last_extraction_method"] = "crnn_ocr"
             self._save_documents_state()
 
             lines_out = self._query_page_lines_locked(doc_id, pg_id)
@@ -1015,6 +1031,7 @@ class MirasAppService:
                 "document_id": doc_id,
                 "page_id": pg_id,
                 "profile_id": profile_id,
+                "extraction_method": "crnn_ocr",
                 "checkpoint": ckpt_entry.to_public_dict(),
                 "preprocessing_recipe": recognizer.preprocessing_recipe,
                 "layout_config_name": layout_dict.get("config_name"),
@@ -1024,6 +1041,132 @@ class MirasAppService:
                 "confidence_disclaimer": (
                     "Confidence values are uncalibrated mean CTC probabilities and are not accuracy guarantees."
                 ),
+            }
+
+    def _extract_native_pdf_lines_sync(
+        self,
+        *,
+        document_id: str,
+        page_id: str,
+        progress_cb: Any = None,
+    ) -> dict[str, Any]:
+        """Extract embedded digital PDF text lines without treating them as OCR (Master Plan Section 4.2)."""
+        if progress_cb:
+            progress_cb("Extracting embedded digital PDF text layer (non-OCR)...")
+
+        with self._lock:
+            doc, pg = self._get_page_record(document_id, page_id)
+            doc_id = doc["document_id"]
+            pg_id = pg["page_id"]
+            profile_id = doc["profile_id"]
+            source_id = doc["source_id"]
+            local_inspection_mode = bool(doc.get("local_inspection_mode", False))
+            if doc.get("source_format") != "PDF" or pg.get("source_mode") not in ("native_text", "mixed"):
+                raise ApiValidationError(
+                    f"Page '{pg_id}' has source_mode={pg.get('source_mode')!r} and has no native PDF text layer."
+                )
+            upload_path = _ensure_within(self.workspace_dir, self.workspace_dir / doc["upload_rel_path"])
+            pg_dir = self._page_derived_dir(doc_id, pg_id)
+            orig_path = _ensure_within(pg_dir, pg_dir / "original.png")
+
+        self._check_source_and_profile_governance(source_id, profile_id)
+        spec = self.checkpoint_registry.get_profile_spec(profile_id)
+        extracted = extract_digital_pdf_page_lines(
+            upload_path,
+            page_index=int(pg["page_index"]),
+            image_width=int(pg["width"]),
+            image_height=int(pg["height"]),
+        )
+
+        rec_lines: list[dict[str, Any]] = []
+        for item in extracted:
+            raw_txt = str(item["text_raw"])
+            norm_txt, search_txt = derive_normalized_and_search_text(
+                raw_txt,
+                profile_id=spec.profile_id,
+                normalization_policy_id=spec.normalization_policy_id,
+            )
+            rec_lines.append(
+                {
+                    "document_id": doc_id,
+                    "page_id": pg_id,
+                    "line_id": str(item["line_id"]),
+                    "profile_id": spec.profile_id,
+                    "bbox": list(item["bbox"]),  # type: ignore[arg-type]
+                    "reading_order": int(item["order_index"]),
+                    "text_raw": raw_txt,
+                    "text_normalized": norm_txt,
+                    "text_search": search_txt,
+                    "confidence": None,
+                    "model_version": "native_pdf_text_layer",
+                    "charset_version": "unicode_native_text",
+                    "normalization_profile": spec.normalization_policy_id,
+                    "preprocessing_recipe": "none",
+                    "review_status": "unreviewed",
+                }
+            )
+
+        with self._lock:
+            doc, pg = self._get_page_record(doc_id, page_id)
+            rec_payload = {
+                "schema_version": "p06_page_recognition_v1",
+                "source_path": str(orig_path),
+                "source_sha256": pg["page_image_sha256"],
+                "document_id": doc_id,
+                "page_id": pg_id,
+                "page_index": int(pg["page_index"]),
+                "source_mode": pg.get("source_mode", "native_text"),
+                "extraction_method": "native_pdf_text",
+                "profile_id": spec.profile_id,
+                "model_version": "native_pdf_text_layer",
+                "charset_version": "unicode_native_text",
+                "preprocessing_recipe": "none",
+                "layout_config_name": "pymupdf_native_text",
+                "line_count": len(rec_lines),
+                "warnings": ["native_pdf_text_layer_not_ocr"],
+                "lines": rec_lines,
+                "full_text_raw": "\n".join(x["text_raw"] for x in rec_lines),
+                "full_text_normalized": "\n".join(x["text_normalized"] for x in rec_lines),
+            }
+            _atomic_write_json(_ensure_within(pg_dir, pg_dir / "recognition.json"), rec_payload)
+
+            bundle = build_bundle_from_page_recognition(
+                rec_payload,
+                source_id=source_id,
+                source_registry=self.source_registry,
+                profile_registry=self.profile_registry,
+                bibliographic=doc.get("bibliographic"),
+                document_metadata={
+                    "known_style": doc.get("writing_style"),
+                    "style_verified": doc.get("style_verified", False),
+                },
+                local_inspection_mode=local_inspection_mode,
+            )
+            with SearchIndexDB(self.index_db_path) as db:
+                db.index_document_bundle(
+                    bundle,
+                    source_registry=self.source_registry,
+                    profile_registry=self.profile_registry,
+                    local_inspection_mode=local_inspection_mode,
+                )
+
+            pg["has_recognition"] = True
+            pg["line_count"] = len(rec_lines)
+            pg["last_extraction_method"] = "native_pdf_text"
+            self._save_documents_state()
+            lines_out = self._query_page_lines_locked(doc_id, pg_id)
+            return {
+                "schema_version": "p13_recognition_result_v1",
+                "document_id": doc_id,
+                "page_id": pg_id,
+                "profile_id": spec.profile_id,
+                "extraction_method": "native_pdf_text",
+                "honesty_notice": (
+                    "Bu metin PDF içindeki gömülü dijital metin katmanından çıkarılmıştır (OCR değildir — Master Plan §4.2)."
+                ),
+                "line_count": len(lines_out),
+                "lines": lines_out,
+                "warnings": ["native_pdf_text_layer_not_ocr"],
             }
 
     def _recognize_single_line(
@@ -1260,17 +1403,28 @@ class MirasAppService:
             line_id = str(line_id).strip() or None
         bbox = payload.get("bbox")
         resegment = bool(payload.get("resegment", False))
+        extraction_mode = str(payload.get("extraction_mode") or "ocr").strip().lower()
+        if extraction_mode not in ("ocr", "native_text"):
+            raise ApiValidationError(
+                f"Unsupported extraction_mode {extraction_mode!r}; expected 'ocr' or 'native_text'."
+            )
 
         # Fail fast synchronously on governance, locked profile, missing/mismatched checkpoint, or bad recipe.
         self._check_source_and_profile_governance(source_id, profile_id)
-        self.checkpoint_registry.resolve_checkpoint(profile_id, checkpoint_id=checkpoint_id)
-        try:
-            load_preprocessing_recipe(preprocessing_recipe)
-        except Exception as exc:
-            raise ApiValidationError(f"Invalid preprocessing recipe {preprocessing_recipe!r}: {exc}") from exc
+        if extraction_mode == "ocr":
+            self.checkpoint_registry.resolve_checkpoint(profile_id, checkpoint_id=checkpoint_id)
+            try:
+                load_preprocessing_recipe(preprocessing_recipe)
+            except Exception as exc:
+                raise ApiValidationError(f"Invalid preprocessing recipe {preprocessing_recipe!r}: {exc}") from exc
+        else:
+            if doc.get("source_format") != "PDF" or pg.get("source_mode") not in ("native_text", "mixed"):
+                raise ApiValidationError(
+                    f"Page '{pg_id}' has no embedded PDF text layer (source_mode={pg.get('source_mode')!r})."
+                )
 
         job = self.jobs.submit(
-            job_type="recognize_line" if (line_id or bbox) else "recognize_page",
+            job_type="extract_native_text" if extraction_mode == "native_text" else ("recognize_line" if (line_id or bbox) else "recognize_page"),
             document_id=doc_id,
             page_id=pg_id,
             profile_id=profile_id,
@@ -1283,6 +1437,7 @@ class MirasAppService:
                 line_id=line_id,
                 bbox=bbox,
                 resegment=resegment,
+                extraction_mode=extraction_mode,
                 progress_cb=progress_cb,
             ),
         )
@@ -1368,6 +1523,7 @@ class MirasAppService:
                 "page_id": pg["page_id"],
                 "profile_id": doc["profile_id"],
                 "reading_direction": doc["reading_direction"],
+                "extraction_method": pg.get("last_extraction_method", "crnn_ocr"),
                 "lines": lines,
             }
 

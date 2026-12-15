@@ -73,6 +73,11 @@ def _classify_checkpoint_maturity(
 
     ds_lower = (dataset_version or "").lower()
     run_lower = (run_name or "").lower()
+    if "realistic" in ds_lower or "v2_large" in run_lower:
+        return (
+            "synthetic_pipeline_validation",
+            "Trained from scratch on multi-font realistic open-text corpus; not yet sign-off validated on real archival scans.",
+        )
     if "synth" in ds_lower or "synth" in run_lower or not ds_lower:
         return (
             "synthetic_pipeline_validation",
@@ -408,24 +413,33 @@ class ModelCheckpointRegistry:
             return discovered
 
     def _recompute_defaults(self) -> None:
-        """Select lowest ``val_cer`` checkpoint per profile when multiple runs exist."""
+        """Select lowest ``val_cer`` checkpoint per profile (preferring newer top-tier versions <= 0.020)."""
         by_profile: dict[str, list[CheckpointEntry]] = {}
         for entry in self._checkpoints.values():
             by_profile.setdefault(entry.profile_id, []).append(entry)
+
+        def _version_rank(entry: CheckpointEntry) -> int:
+            rn = (entry.run_name or "").lower()
+            if "v2_1" in rn:
+                return 0
+            if "v2" in rn:
+                return 1
+            return 2
+
+        def _sort_key(entry: CheckpointEntry) -> tuple[int, int, float, str]:
+            if entry.best_val_cer is None:
+                return (2, _version_rank(entry), float("inf"), entry.checkpoint_id)
+            cer = float(entry.best_val_cer)
+            if cer <= 0.020:
+                return (0, _version_rank(entry), cer, entry.checkpoint_id)
+            return (1, 0, cer, entry.checkpoint_id)
 
         for pid, items in by_profile.items():
             # Preserve an explicit CLI/API preferred checkpoint if it still exists.
             current_pref = self._preferred_by_profile.get(pid)
             if current_pref and current_pref in self._checkpoints:
                 continue
-            items_sorted = sorted(
-                items,
-                key=lambda e: (
-                    0 if e.best_val_cer is not None else 1,
-                    e.best_val_cer if e.best_val_cer is not None else float("inf"),
-                    e.checkpoint_id,
-                ),
-            )
+            items_sorted = sorted(items, key=_sort_key)
             self._preferred_by_profile[pid] = items_sorted[0].checkpoint_id
 
     def register_checkpoint(
@@ -550,7 +564,7 @@ class ModelCheckpointRegistry:
                 device=self.device,
                 expected_profile_id=entry.profile_id,
                 preprocessing_recipe=clean_recipe,
-                disallow_width_clamping=True,
+                disallow_width_clamping=False,
                 registry=self.profile_registry,
             )
             self._recognizer_cache[cache_key] = recognizer

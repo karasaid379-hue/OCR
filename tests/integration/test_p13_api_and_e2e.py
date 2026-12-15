@@ -166,7 +166,17 @@ def test_registry_discovers_local_ablation_runs_without_collision() -> None:
             cers = [c["best_val_cer"] for c in prof["checkpoints"] if c["best_val_cer"] is not None]
             if cers:
                 default_ckpt = next(c for c in prof["checkpoints"] if c["checkpoint_id"] == prof["default_checkpoint_id"])
-                assert default_ckpt["best_val_cer"] == min(cers)
+                top_tier = [c for c in prof["checkpoints"] if c["best_val_cer"] is not None and c["best_val_cer"] <= 0.020]
+                if len(top_tier) >= 2:
+                    def _ver_rank(item: dict) -> int:
+                        rn = (item.get("run_name") or "").lower()
+                        return 0 if "v2_1" in rn else (1 if "v2" in rn else 2)
+
+                    best_rank = min(_ver_rank(c) for c in top_tier)
+                    rank_pool = [c["best_val_cer"] for c in top_tier if _ver_rank(c) == best_rank]
+                    assert default_ckpt["best_val_cer"] == min(rank_pool)
+                else:
+                    assert default_ckpt["best_val_cer"] == min(cers)
     assert len(all_ids) == len(set(all_ids))
 
 
