@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 
 from src.image_processing.grayscale import BT601_WEIGHTS, rgb_to_grayscale
+from src.model.config import SUPPORTED_CONTRAST_MODES
 from src.model.exceptions import LinePreprocessingError
 
 
@@ -130,6 +131,49 @@ def _convert_channels_and_range(arr_hwc: np.ndarray, *, in_channels: int) -> tor
     return torch.from_numpy(np.ascontiguousarray(rgb_out.transpose(2, 0, 1)))
 
 
+def normalize_line_contrast_and_polarity(
+    image_01: np.ndarray,
+    *,
+    min_span: float = 35.0 / 255.0,
+) -> np.ndarray:
+    """Normalize dark-on-light vs light-on-dark polarity and stretch P2-P98 contrast softly.
+
+    Preserves anti-aliased edge gradients and diacritic dots without destructive binary
+    thresholding. Implemented directly with NumPy statistics.
+    """
+    arr = np.asarray(image_01, dtype=np.float32)
+    if arr.ndim == 2:
+        work = arr
+    elif arr.ndim == 3 and arr.shape[0] == 1:
+        work = arr[0]
+    else:
+        # Multi-channel (C, H, W): measure luminance statistics uniformly across channels.
+        work = arr.mean(axis=0)
+
+    h, w = work.shape
+    border_pad = min(2, max(1, min(h, w) // 8))
+    top = work[:border_pad, :].ravel()
+    bot = work[h - border_pad :, :].ravel()
+    left = work[:, :border_pad].ravel()
+    right = work[:, w - border_pad :].ravel()
+    border_pixels = np.concatenate((top, bot, left, right))
+
+    bg_med = float(np.median(border_pixels))
+    p95 = float(np.percentile(work, 95.0))
+    inverted = bg_med < 0.45 and (p95 - bg_med) > 0.12
+
+    out = (1.0 - arr) if inverted else arr.copy()
+    stats_view = (1.0 - work) if inverted else work
+    p_low = float(np.percentile(stats_view, 2.0))
+    p_high = float(np.percentile(stats_view, 98.0))
+    span = p_high - p_low
+    if span >= min_span:
+        out = np.clip((out - p_low) / span, 0.0, 1.0).astype(np.float32, copy=False)
+    else:
+        out = np.clip(out, 0.0, 1.0).astype(np.float32, copy=False)
+    return out
+
+
 def normalize_line_image(
     image: np.ndarray | torch.Tensor,
     *,
@@ -137,6 +181,7 @@ def normalize_line_image(
     in_channels: int = 1,
     min_width: int = 16,
     max_width: int | None = 2048,
+    contrast_normalization: str = "none",
 ) -> NormalizedLineSample:
     """Resize a line crop to ``target_height`` preserving aspect ratio and reading orientation.
 
@@ -152,11 +197,19 @@ def normalize_line_image(
         raise LinePreprocessingError(
             f"max_width must be None or >= min_width ({min_width}); got {max_width!r}."
         )
+    if contrast_normalization not in SUPPORTED_CONTRAST_MODES:
+        raise LinePreprocessingError(
+            f"Unsupported contrast_normalization={contrast_normalization!r}; "
+            f"expected one of {SUPPORTED_CONTRAST_MODES!r}."
+        )
 
     arr_hwc = _to_numpy_hwc(image)
     orig_h, orig_w = int(arr_hwc.shape[0]), int(arr_hwc.shape[1])
 
     chw_01 = _convert_channels_and_range(arr_hwc, in_channels=in_channels)
+    if contrast_normalization == "percentile_polarity_v1":
+        norm_np = normalize_line_contrast_and_polarity(chw_01.detach().cpu().numpy())
+        chw_01 = torch.from_numpy(np.ascontiguousarray(norm_np))
 
     raw_scaled_w = int(round(orig_w * (target_height / orig_h)))
     scaled_width = max(min_width, raw_scaled_w)

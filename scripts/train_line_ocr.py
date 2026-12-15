@@ -65,7 +65,13 @@ def run_training_from_args(
         tcfg = replace(tcfg, preprocessing_recipe=recipe_override)
 
     device = _resolve_device(device_name)
-    charset = CharacterSet.for_profile(tcfg.profile_id)
+    if tcfg.charset_path:
+        cpath = Path(tcfg.charset_path)
+        if not cpath.is_absolute():
+            cpath = (REPO_ROOT / cpath).resolve()
+        charset = CharacterSet.from_json_file(cpath)
+    else:
+        charset = CharacterSet.for_profile(tcfg.profile_id)
     model_template = Path(tcfg.model_template_path)
     if not model_template.is_absolute():
         model_template = (REPO_ROOT / model_template).resolve()
@@ -161,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to p06_training_config_v1 JSON.",
     )
     parser.add_argument("--manifest", type=Path, help="Path to p04_dataset_split_manifest_v1 JSON.")
+    parser.add_argument("--registry", type=Path, default=None, help="Optional source registry CSV path (for CLI provenance parity).")
     parser.add_argument("--data-root", type=Path, default=None, help="Base directory for manifest relative paths.")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/p06_runs/tr_latin_baseline_v1"))
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")

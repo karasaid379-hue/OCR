@@ -4,6 +4,7 @@ from src.model.backbone import (
     HORIZONTAL_DOWNSAMPLE_FACTOR,
     MIN_SUPPORTED_WIDTH,
     CRNNBackboneCNN,
+    CRNNResidualBackboneCNN,
     compute_cnn_output_lengths,
 )
 from src.model.charset import (
@@ -25,6 +26,9 @@ from src.model.config import (
     ARCHITECTURE_NAME,
     DEFAULT_MODELS_DIR,
     MODEL_CONFIG_SCHEMA_VERSION,
+    SUPPORTED_ARCHITECTURE_NAMES,
+    SUPPORTED_CONTRAST_MODES,
+    SUPPORTED_DECODER_MODES,
     CRNNModelConfig,
 )
 from src.model.crnn import CRNNForwardOutput, CRNNRecognizer
@@ -34,7 +38,12 @@ from src.model.ctc import (
     required_ctc_time_steps,
     validate_ctc_lengths,
 )
-from src.model.decoding import DecodedLine, GreedyCTCDecoder, collapse_ctc_sequence
+from src.model.decoding import (
+    DecodedLine,
+    GreedyCTCDecoder,
+    PrefixBeamSearchCTCDecoder,
+    collapse_ctc_sequence,
+)
 from src.model.exceptions import (
     CharsetValidationError,
     CheckpointCompatibilityError,
@@ -47,7 +56,11 @@ from src.model.exceptions import (
     SpecialTokenInTargetError,
     UnknownCharacterError,
 )
-from src.model.preprocessing import NormalizedLineSample, normalize_line_image
+from src.model.preprocessing import (
+    NormalizedLineSample,
+    normalize_line_contrast_and_polarity,
+    normalize_line_image,
+)
 from src.model.sequence import BiLSTMEncoder, CTCLinearHead, apply_reading_direction
 from src.model.train_step import (
     StepExecutionConfig,
@@ -61,6 +74,7 @@ __all__ = [
     "CHARSET_SCHEMA_VERSION",
     "CHECKPOINT_FORMAT_VERSION",
     "CRNNBackboneCNN",
+    "CRNNResidualBackboneCNN",
     "CRNNForwardOutput",
     "CRNNModelConfig",
     "CRNNRecognizer",
@@ -77,6 +91,7 @@ __all__ = [
     "DEFAULT_MODELS_DIR",
     "DecodedLine",
     "GreedyCTCDecoder",
+    "PrefixBeamSearchCTCDecoder",
     "HORIZONTAL_DOWNSAMPLE_FACTOR",
     "LineBatchItem",
     "LinePreprocessingError",
@@ -89,6 +104,9 @@ __all__ = [
     "ProfileMismatchError",
     "ProfileNotTrainableError",
     "SpecialTokenInTargetError",
+    "SUPPORTED_ARCHITECTURE_NAMES",
+    "SUPPORTED_CONTRAST_MODES",
+    "SUPPORTED_DECODER_MODES",
     "StepExecutionConfig",
     "StepExecutionResult",
     "UnknownCharPolicy",
@@ -100,6 +118,7 @@ __all__ = [
     "count_adjacent_repeats",
     "execute_recognition_train_step",
     "load_model_checkpoint",
+    "normalize_line_contrast_and_polarity",
     "normalize_line_image",
     "required_ctc_time_steps",
     "save_model_checkpoint",

@@ -10,7 +10,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.datasets.profiles import ProfileRegistry
-from src.model.backbone import CRNNBackboneCNN
+from src.model.backbone import CRNNBackboneCNN, CRNNResidualBackboneCNN
 from src.model.config import CRNNModelConfig
 from src.model.exceptions import ProfileMismatchError
 from src.model.sequence import BiLSTMEncoder, CTCLinearHead, apply_reading_direction
@@ -40,11 +40,18 @@ class CRNNRecognizer(nn.Module):
         config.validate_against_registry(registry=registry)
         self.config = config
 
-        self.backbone = CRNNBackboneCNN(
-            in_channels=config.in_channels,
-            input_height=config.input_height,
-            cnn_channels=config.cnn_channels,
-        )
+        if config.architecture_name == "crnn_res_bilstm_ctc_v2":
+            self.backbone: CRNNBackboneCNN | CRNNResidualBackboneCNN = CRNNResidualBackboneCNN(
+                in_channels=config.in_channels,
+                input_height=config.input_height,
+                cnn_channels=config.cnn_channels,
+            )
+        else:
+            self.backbone = CRNNBackboneCNN(
+                in_channels=config.in_channels,
+                input_height=config.input_height,
+                cnn_channels=config.cnn_channels,
+            )
         self.sequence_encoder = BiLSTMEncoder(
             input_size=self.backbone.out_channels,
             hidden_size=config.lstm_hidden_size,
@@ -71,9 +78,11 @@ class CRNNRecognizer(nn.Module):
                     )
                     if module.bias is not None:
                         nn.init.zeros_(module.bias)
-                elif isinstance(module, nn.BatchNorm2d):
-                    nn.init.ones_(module.weight)
-                    nn.init.zeros_(module.bias)
+                elif isinstance(module, (nn.BatchNorm2d, nn.GroupNorm)):
+                    if module.weight is not None:
+                        nn.init.ones_(module.weight)
+                    if module.bias is not None:
+                        nn.init.zeros_(module.bias)
                 elif isinstance(module, nn.LSTM):
                     hidden = module.hidden_size
                     for name, param in module.named_parameters():

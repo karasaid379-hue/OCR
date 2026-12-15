@@ -46,6 +46,7 @@
       ]
     },
     "model_template_path": { "type": "string", "minLength": 1 },
+    "charset_path": { "type": ["string", "null"] },
     "preprocessing_recipe": { "type": "string", "minLength": 1 },
     "use_augmentation": { "type": "boolean" },
     "augmentation_policy_id": { "type": ["string", "null"] },
@@ -55,7 +56,9 @@
     "optimizer": { "enum": ["adamw", "adam", "rmsprop"] },
     "learning_rate": { "type": "number", "exclusiveMinimum": 0.0 },
     "weight_decay": { "type": "number", "minimum": 0.0 },
-    "lr_scheduler": { "enum": ["reduce_on_plateau", "cosine", "none"] },
+    "lr_scheduler": { "enum": ["reduce_on_plateau", "cosine", "cosine_warmup", "none"] },
+    "warmup_epochs": { "type": "integer", "minimum": 0 },
+    "use_width_bucketing": { "type": "boolean" },
     "scheduler_factor": { "type": "number", "exclusiveMinimum": 0.0, "exclusiveMaximum": 1.0 },
     "scheduler_patience": { "type": "integer", "minimum": 1 },
     "min_learning_rate": { "type": "number", "minimum": 0.0 },

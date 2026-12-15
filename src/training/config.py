@@ -58,7 +58,7 @@ class TrainingConfig:
     optimizer: Literal["adamw", "adam", "rmsprop"] = "adamw"
     learning_rate: float = 0.001
     weight_decay: float = 0.0001
-    lr_scheduler: Literal["reduce_on_plateau", "cosine", "none"] = "reduce_on_plateau"
+    lr_scheduler: Literal["reduce_on_plateau", "cosine", "cosine_warmup", "none"] = "reduce_on_plateau"
     scheduler_factor: float = 0.5
     scheduler_patience: int = 8
     min_learning_rate: float = 1e-5
@@ -71,6 +71,9 @@ class TrainingConfig:
     disallow_width_clamping: bool = True
     num_workers: int = 0
     random_seed: int = 42
+    charset_path: str | None = None
+    warmup_epochs: int = 0
+    use_width_bucketing: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_name, str) or not self.run_name.strip():
@@ -101,10 +104,18 @@ class TrainingConfig:
         _require_finite_float(self.learning_rate, "learning_rate", strictly_positive=True)
         _require_finite_float(self.weight_decay, "weight_decay", minimum=0.0)
 
-        if self.lr_scheduler not in ("reduce_on_plateau", "cosine", "none"):
+        if self.lr_scheduler not in ("reduce_on_plateau", "cosine", "cosine_warmup", "none"):
             raise TrainingConfigError(
-                f"Unsupported lr_scheduler {self.lr_scheduler!r}; expected 'reduce_on_plateau', 'cosine', or 'none'."
+                f"Unsupported lr_scheduler {self.lr_scheduler!r}; "
+                "expected 'reduce_on_plateau', 'cosine', 'cosine_warmup', or 'none'."
             )
+        _require_pos_int(self.warmup_epochs, "warmup_epochs", minimum=0)
+        if not isinstance(self.use_width_bucketing, bool):
+            raise TrainingConfigError("TrainingConfig.use_width_bucketing must be a bool.")
+        if self.charset_path is not None and (
+            not isinstance(self.charset_path, str) or not self.charset_path.strip()
+        ):
+            raise TrainingConfigError("TrainingConfig.charset_path must be None or a non-empty string.")
         factor = _require_finite_float(self.scheduler_factor, "scheduler_factor", strictly_positive=True)
         if factor >= 1.0:
             raise TrainingConfigError(f"TrainingConfig.scheduler_factor must be < 1.0; got {factor}.")
@@ -179,6 +190,13 @@ class TrainingConfig:
             "disallow_width_clamping": self.disallow_width_clamping,
             "num_workers": self.num_workers,
             "random_seed": self.random_seed,
+            **(
+                {"charset_path": self.charset_path}
+                if self.charset_path is not None
+                else {}
+            ),
+            **({"warmup_epochs": self.warmup_epochs} if self.warmup_epochs > 0 else {}),
+            **({"use_width_bucketing": True} if self.use_width_bucketing else {}),
         }
 
     @classmethod
@@ -253,6 +271,9 @@ class TrainingConfig:
             disallow_width_clamping=payload["disallow_width_clamping"],
             num_workers=payload["num_workers"],
             random_seed=payload["random_seed"],
+            charset_path=payload.get("charset_path"),
+            warmup_epochs=int(payload.get("warmup_epochs", 0)),
+            use_width_bucketing=bool(payload.get("use_width_bucketing", False)),
         )
         cfg.validate_against_registry(registry=registry)
         return cfg

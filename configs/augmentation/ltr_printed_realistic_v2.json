@@ -1,0 +1,57 @@
+{
+  "policy_id": "ltr_printed_realistic_v2",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Realistic multi-font, multi-DPI, and variable-crop printed Latin augmentation policy.",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.35,
+    "min_angle_deg": -1.5,
+    "max_angle_deg": 1.5
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.45,
+    "contrast_min": 0.72,
+    "contrast_max": 1.22,
+    "brightness_min": -22.0,
+    "brightness_max": 20.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.25,
+    "kernel_size": 3,
+    "sigma_min": 0.35,
+    "sigma_max": 0.85
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.3,
+    "gaussian_sigma_min": 1.5,
+    "gaussian_sigma_max": 7.5
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.2,
+    "max_shift_ratio": 0.018
+  },
+  "crop_margin_jitter": {
+    "enabled": true,
+    "probability": 0.45,
+    "max_pad_px": 7,
+    "max_crop_px": 2
+  },
+  "dpi_resample": {
+    "enabled": true,
+    "probability": 0.3,
+    "min_scale": 0.58,
+    "max_scale": 0.92
+  },
+  "polarity_invert": {
+    "enabled": false
+  }
+}
+

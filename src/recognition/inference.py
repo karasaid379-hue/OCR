@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,10 @@ from src.layout_analysis.models import LayoutConfig, ReadingDirection
 from src.layout_analysis.pipeline import segment_page_layout
 from src.model.checkpoint import LoadedCheckpoint, load_model_checkpoint
 from src.model.collate import LineBatchItem, collate_line_batch
-from src.model.decoding import GreedyCTCDecoder
+from src.model.decoding import DecodedLine, GreedyCTCDecoder, PrefixBeamSearchCTCDecoder
 from src.model.exceptions import LinePreprocessingError, ProfileMismatchError
+
+LOGGER = logging.getLogger("miras_ocr.recognition.inference")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_LAYOUT_TR_PATH = _REPO_ROOT / "configs" / "layout" / "tr_latin_ltr_default.json"
@@ -85,7 +88,12 @@ class LineRecognizer:
         self.model = loaded_checkpoint.model.to(device).eval()
         self.charset = loaded_checkpoint.charset
         self.config = loaded_checkpoint.config
-        self.decoder = GreedyCTCDecoder(self.charset)
+        if self.config.decoder_mode == "beam_search":
+            self.decoder: GreedyCTCDecoder | PrefixBeamSearchCTCDecoder = PrefixBeamSearchCTCDecoder(
+                self.charset
+            )
+        else:
+            self.decoder = GreedyCTCDecoder(self.charset)
         self.device = device
         self.preprocessing_recipe = preprocessing_recipe
         self.preprocessing_pipeline = preprocessing_pipeline
@@ -127,15 +135,40 @@ class LineRecognizer:
         arr = image
         if self.preprocessing_pipeline is not None:
             arr = self.preprocessing_pipeline.run(arr).output_image.data
-        if self.disallow_width_clamping and self.config.max_image_width is not None:
+        if self.config.max_image_width is not None:
             orig_h, orig_w = int(arr.shape[0]), int(arr.shape[1])
             raw_scaled_w = int(round(orig_w * (self.config.input_height / orig_h)))
             if raw_scaled_w > self.config.max_image_width:
-                raise LinePreprocessingError(
-                    f"Line '{line_id}' scaled width ({raw_scaled_w} px) exceeds "
-                    f"max_image_width={self.config.max_image_width}."
+                if self.disallow_width_clamping:
+                    raise LinePreprocessingError(
+                        f"Line '{line_id}' scaled width ({raw_scaled_w} px) exceeds "
+                        f"max_image_width={self.config.max_image_width}."
+                    )
+                LOGGER.warning(
+                    "Line '%s' scaled width (%d px) exceeds max_image_width=%d; "
+                    "clamping during inference because disallow_width_clamping=False.",
+                    line_id,
+                    raw_scaled_w,
+                    self.config.max_image_width,
                 )
         return arr
+
+    def _run_model_chunk(self, items: Sequence[LineBatchItem]) -> tuple[DecodedLine, ...]:
+        batch = collate_line_batch(
+            items,
+            config=self.config,
+            charset=self.charset,
+            pad_value=1.0,
+            validate_ctc=False,
+        )
+        self.model.eval()
+        with torch.no_grad():
+            out = self.model(
+                batch.images.to(device=self.device),
+                image_widths=batch.image_widths.to(device=self.device),
+                profile_id=self.config.profile_id,
+            )
+            return self.decoder.decode_batch(out, profile_id=self.config.profile_id)
 
     def predict_batch(
         self,
@@ -159,8 +192,11 @@ class LineRecognizer:
         orders = list(reading_orders) if reading_orders is not None else list(range(n))
 
         items: list[LineBatchItem] = []
+        est_widths: list[int] = []
         for idx, arr in enumerate(images):
             prep = self._prepare_array(arr, line_id=ln_ids[idx])
+            orig_h, orig_w = int(prep.shape[0]), int(prep.shape[1])
+            est_widths.append(int(round(orig_w * (self.config.input_height / max(1, orig_h)))))
             items.append(
                 LineBatchItem(
                     image=prep,
@@ -169,22 +205,20 @@ class LineRecognizer:
                 )
             )
 
-        batch = collate_line_batch(
-            items,
-            config=self.config,
-            charset=self.charset,
-            pad_value=1.0,
-            validate_ctc=False,
-        )
-
-        self.model.eval()
-        with torch.no_grad():
-            out = self.model(
-                batch.images.to(device=self.device),
-                image_widths=batch.image_widths.to(device=self.device),
-                profile_id=self.config.profile_id,
-            )
-            decoded = self.decoder.decode_batch(out, profile_id=self.config.profile_id)
+        if n > 8:
+            # Width-sorted inference batching minimizes right padding across varied lines.
+            sorted_indices = sorted(range(n), key=lambda i: est_widths[i])
+            decoded_list: list[DecodedLine | None] = [None] * n
+            chunk_size = 16
+            for start in range(0, n, chunk_size):
+                chunk_idxs = sorted_indices[start : start + chunk_size]
+                chunk_items = [items[i] for i in chunk_idxs]
+                chunk_dec = self._run_model_chunk(chunk_items)
+                for orig_i, dec in zip(chunk_idxs, chunk_dec):
+                    decoded_list[orig_i] = dec
+            decoded = tuple(d for d in decoded_list if d is not None)
+        else:
+            decoded = self._run_model_chunk(items)
 
         records: list[LineRecognitionRecord] = []
         for idx, dec in enumerate(decoded):

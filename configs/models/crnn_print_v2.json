@@ -1,0 +1,17 @@
+{
+  "schema_version": "p05_crnn_model_config_v1",
+  "model_version": "crnn_print_v2.0.0",
+  "architecture_name": "crnn_res_bilstm_ctc_v2",
+  "in_channels": 1,
+  "input_height": 48,
+  "min_image_width": 16,
+  "max_image_width": 4096,
+  "cnn_channels": [64, 128, 256, 512],
+  "lstm_hidden_size": 256,
+  "lstm_layers": 2,
+  "lstm_dropout": 0.2,
+  "contrast_normalization": "percentile_polarity_v1",
+  "decoder_mode": "greedy",
+  "blank_index": 0,
+  "init_seed": 42
+}

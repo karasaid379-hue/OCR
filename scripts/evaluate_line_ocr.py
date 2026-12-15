@@ -541,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evaluate a P06 checkpoint and produce CER/WER error analysis.")
     parser.add_argument("--checkpoint", type=Path, help="Path to trained .pt checkpoint.")
     parser.add_argument("--manifest", type=Path, help="Path to p04_dataset_split_manifest_v1 JSON.")
+    parser.add_argument("--registry", type=Path, default=None, help="Optional source registry CSV path (for CLI provenance parity).")
     parser.add_argument("--data-root", type=Path, default=None, help="Base directory for manifest relative paths.")
     parser.add_argument("--document-metadata", type=Path, default=None, help="Optional document metadata JSON.")
     parser.add_argument("--htr-line-metadata", type=Path, default=None, help="Optional p10_ottoman_htr_line_metadata_v1 JSON.")

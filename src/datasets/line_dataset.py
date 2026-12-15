@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from PIL import Image
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from src.datasets.augmentation import TrainingAugmentor
 from src.datasets.exceptions import AugmentationPolicyError
 from src.datasets.validation import ResolvedLineRecord
+from src.image_processing.grayscale import rgb_to_grayscale
 from src.image_processing.pipeline import PipelineConfig, PreprocessingPipeline
 from src.ingestion.service import load_page
 
@@ -113,6 +114,8 @@ class ManifestLineDataset(Dataset["LineBatchItem"]):
 
         rec = self.records[index]
         arr = _load_crop_uint8_array(rec)
+        if self.model_config.in_channels == 1 and self.preprocessing_pipeline is None and arr.ndim == 3:
+            arr = rgb_to_grayscale(arr).data
 
         if self.split_name == "train" and self.augmentor is not None:
             sample_seed = self.base_seed + self._epoch * 1_000_003 + index
@@ -150,6 +153,67 @@ class ManifestLineDataset(Dataset["LineBatchItem"]):
         )
 
 
+class WidthBucketBatchSampler(Sampler[list[int]]):
+    """Deterministic width-grouped batch sampler bounding both sample count and padded pixel area."""
+
+    def __init__(
+        self,
+        widths: Sequence[int],
+        *,
+        batch_size: int,
+        seed: int = 42,
+        shuffle_batches: bool = True,
+        max_batch_width_area: int | None = 20480,
+    ) -> None:
+        self.widths = [int(w) for w in widths]
+        self.batch_size = max(1, int(batch_size))
+        self.seed = int(seed)
+        self.shuffle_batches = bool(shuffle_batches)
+        self.max_batch_width_area = int(max_batch_width_area) if max_batch_width_area is not None else None
+        self._batches = self._build_batches()
+
+    def _build_batches(self) -> list[list[int]]:
+        n = len(self.widths)
+        if n == 0:
+            return []
+        rng = np.random.default_rng(self.seed)
+        # Mild width jitter (+/- 12%) keeps batches compact while varying pairings across epochs.
+        jitter = rng.uniform(0.88, 1.12, size=n)
+        order = sorted(range(n), key=lambda idx: float(self.widths[idx]) * float(jitter[idx]))
+
+        batches: list[list[int]] = []
+        cur: list[int] = []
+        cur_max_w = 0
+        for idx in order:
+            w = self.widths[idx]
+            next_max_w = max(cur_max_w, w)
+            exceeds_area = (
+                self.max_batch_width_area is not None
+                and len(cur) > 0
+                and (len(cur) + 1) * next_max_w > self.max_batch_width_area
+            )
+            if len(cur) >= self.batch_size or exceeds_area:
+                batches.append(cur)
+                cur = [idx]
+                cur_max_w = w
+            else:
+                cur.append(idx)
+                cur_max_w = next_max_w
+        if cur:
+            batches.append(cur)
+
+        if self.shuffle_batches and len(batches) > 1:
+            perm = rng.permutation(len(batches))
+            batches = [batches[int(i)] for i in perm]
+        return batches
+
+    def __iter__(self) -> Iterator[list[int]]:
+        return iter(self._batches)
+
+    def __len__(self) -> int:
+        return len(self._batches)
+
+
 def build_manifest_dataloader(
     dataset: ManifestLineDataset,
     *,
@@ -158,6 +222,7 @@ def build_manifest_dataloader(
     num_workers: int = 0,
     seed: int = 42,
     pad_value: float = 1.0,
+    use_width_bucketing: bool = False,
 ) -> DataLoader[CollatedLineBatch]:
     """Build a deterministic DataLoader using P05 right-padded batch collation."""
     from src.model.collate import collate_line_batch
@@ -179,6 +244,23 @@ def build_manifest_dataloader(
             validate_ctc=True,
         )
 
+    if use_width_bucketing and len(dataset) > 0:
+        widths = [rec.scaled_width for rec in dataset.records]
+        batch_sampler = WidthBucketBatchSampler(
+            widths,
+            batch_size=batch_size,
+            seed=seed,
+            shuffle_batches=shuffle and dataset.split_name == "train",
+            max_batch_width_area=max(6144, batch_size * 512),
+        )
+        return DataLoader(
+            dataset,
+            batch_sampler=batch_sampler,
+            num_workers=num_workers,
+            collate_fn=_collate,
+            pin_memory=False,
+        )
+
     return DataLoader(
         dataset,
         batch_size=batch_size,
@@ -186,5 +268,5 @@ def build_manifest_dataloader(
         num_workers=num_workers,
         collate_fn=_collate,
         generator=generator if shuffle else None,
-        pin_memory=torch.cuda.is_available(),
+        pin_memory=False,
     )

@@ -18,6 +18,9 @@ from src.model.exceptions import (
 
 MODEL_CONFIG_SCHEMA_VERSION: str = "p05_crnn_model_config_v1"
 ARCHITECTURE_NAME: str = "crnn_bilstm_ctc"
+SUPPORTED_ARCHITECTURE_NAMES: tuple[str, ...] = ("crnn_bilstm_ctc", "crnn_res_bilstm_ctc_v2")
+SUPPORTED_CONTRAST_MODES: tuple[str, ...] = ("none", "percentile_polarity_v1")
+SUPPORTED_DECODER_MODES: tuple[str, ...] = ("greedy", "beam_search")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODELS_DIR = _REPO_ROOT / "configs" / "models"
@@ -52,13 +55,26 @@ class CRNNModelConfig:
     lstm_layers: int = 2
     lstm_dropout: float = 0.1
     init_seed: int = 42
+    contrast_normalization: str = "none"
+    decoder_mode: str = "greedy"
 
     def __post_init__(self) -> None:
         if not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ModelConfigError("model_version must be a non-empty string.")
-        if self.architecture_name != ARCHITECTURE_NAME:
+        if self.architecture_name not in SUPPORTED_ARCHITECTURE_NAMES:
             raise ModelConfigError(
-                f"Unsupported architecture_name {self.architecture_name!r}; expected {ARCHITECTURE_NAME!r}."
+                f"Unsupported architecture_name {self.architecture_name!r}; "
+                f"expected one of {SUPPORTED_ARCHITECTURE_NAMES!r}."
+            )
+        if self.contrast_normalization not in SUPPORTED_CONTRAST_MODES:
+            raise ModelConfigError(
+                f"Unsupported contrast_normalization {self.contrast_normalization!r}; "
+                f"expected one of {SUPPORTED_CONTRAST_MODES!r}."
+            )
+        if self.decoder_mode not in SUPPORTED_DECODER_MODES:
+            raise ModelConfigError(
+                f"Unsupported decoder_mode {self.decoder_mode!r}; "
+                f"expected one of {SUPPORTED_DECODER_MODES!r}."
             )
         if self.reading_direction not in ("ltr", "rtl"):
             raise ModelConfigError(
@@ -166,7 +182,7 @@ class CRNNModelConfig:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this bound CRNN configuration to a JSON-compatible dictionary."""
-        return {
+        out: dict[str, Any] = {
             "schema_version": MODEL_CONFIG_SCHEMA_VERSION,
             "model_version": self.model_version,
             "architecture_name": self.architecture_name,
@@ -186,6 +202,11 @@ class CRNNModelConfig:
             "lstm_dropout": float(self.lstm_dropout),
             "init_seed": self.init_seed,
         }
+        if self.contrast_normalization != "none":
+            out["contrast_normalization"] = self.contrast_normalization
+        if self.decoder_mode != "greedy":
+            out["decoder_mode"] = self.decoder_mode
+        return out
 
     @classmethod
     def from_dict(
@@ -243,6 +264,8 @@ class CRNNModelConfig:
             lstm_layers=payload["lstm_layers"],
             lstm_dropout=float(payload["lstm_dropout"]),
             init_seed=payload["init_seed"],
+            contrast_normalization=str(payload.get("contrast_normalization", "none")),
+            decoder_mode=str(payload.get("decoder_mode", "greedy")),
         )
         cfg.validate_against_registry(registry=registry)
         return cfg
@@ -312,6 +335,8 @@ class CRNNModelConfig:
             lstm_layers=template["lstm_layers"],
             lstm_dropout=float(template["lstm_dropout"]),
             init_seed=init_seed if init_seed is not None else template["init_seed"],
+            contrast_normalization=str(template.get("contrast_normalization", "none")),
+            decoder_mode=str(template.get("decoder_mode", "greedy")),
         )
         cfg.validate_against_registry(registry=registry)
         cfg.validate_against_charset(charset)

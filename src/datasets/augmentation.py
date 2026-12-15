@@ -44,6 +44,9 @@ class AugmentationConfig:
     slant_shear: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
     stroke_width: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
     small_elastic: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
+    crop_margin_jitter: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
+    dpi_resample: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
+    polarity_invert: dict[str, Any] = field(default_factory=lambda: {"enabled": False})
 
     def __post_init__(self) -> None:
         if self.allow_horizontal_flip:
@@ -88,6 +91,9 @@ class AugmentationConfig:
             slant_shear=dict(payload.get("slant_shear", {"enabled": False})),
             stroke_width=dict(payload.get("stroke_width", {"enabled": False})),
             small_elastic=dict(payload.get("small_elastic", {"enabled": False})),
+            crop_margin_jitter=dict(payload.get("crop_margin_jitter", {"enabled": False})),
+            dpi_resample=dict(payload.get("dpi_resample", {"enabled": False})),
+            polarity_invert=dict(payload.get("polarity_invert", {"enabled": False})),
         )
 
 
@@ -262,14 +268,15 @@ def apply_subtle_perspective(
     homog = _solve_homography_matrix(dst_corners, src_corners)
 
     yy, xx = np.meshgrid(
-        np.arange(height, dtype=np.float64),
-        np.arange(width, dtype=np.float64),
+        np.arange(height, dtype=np.float32),
+        np.arange(width, dtype=np.float32),
         indexing="ij",
     )
-    denom = homog[2, 0] * xx + homog[2, 1] * yy + homog[2, 2]
-    denom = np.where(np.abs(denom) < 1e-8, 1e-8, denom)
-    src_x = (homog[0, 0] * xx + homog[0, 1] * yy + homog[0, 2]) / denom
-    src_y = (homog[1, 0] * xx + homog[1, 1] * yy + homog[1, 2]) / denom
+    h32 = homog.astype(np.float32)
+    denom = h32[2, 0] * xx + h32[2, 1] * yy + h32[2, 2]
+    denom = np.where(np.abs(denom) < 1e-6, 1e-6, denom)
+    src_x = (h32[0, 0] * xx + h32[0, 1] * yy + h32[0, 2]) / denom
+    src_y = (h32[1, 0] * xx + h32[1, 1] * yy + h32[1, 2]) / denom
 
     inside = (src_x >= 0.0) & (src_x <= width - 1.0) & (src_y >= 0.0) & (src_y <= height - 1.0)
     cx = np.clip(src_x, 0.0, width - 1.0)
@@ -278,16 +285,16 @@ def apply_subtle_perspective(
     y0 = np.floor(cy).astype(np.intp)
     x1 = np.minimum(x0 + 1, width - 1)
     y1 = np.minimum(y0 + 1, height - 1)
-    wx = cx - x0
-    wy = cy - y0
+    wx = (cx - x0).astype(np.float32, copy=False)
+    wy = (cy - y0).astype(np.float32, copy=False)
 
-    arr_f = arr.astype(np.float64)
+    arr_f = arr.astype(np.float32)
     if arr.ndim == 2:
         interp = (
             (1.0 - wy) * ((1.0 - wx) * arr_f[y0, x0] + wx * arr_f[y0, x1])
             + wy * ((1.0 - wx) * arr_f[y1, x0] + wx * arr_f[y1, x1])
         )
-        out = np.where(inside, interp, float(fill_value))
+        out = np.where(inside, interp, np.float32(fill_value))
         return np.ascontiguousarray(round_clip_uint8(out))
 
     wx3 = wx[:, :, None]
@@ -296,7 +303,7 @@ def apply_subtle_perspective(
         (1.0 - wy3) * ((1.0 - wx3) * arr_f[y0, x0] + wx3 * arr_f[y0, x1])
         + wy3 * ((1.0 - wx3) * arr_f[y1, x0] + wx3 * arr_f[y1, x1])
     )
-    out = np.where(inside[:, :, None], interp, float(fill_value))
+    out = np.where(inside[:, :, None], interp, np.float32(fill_value))
     return np.ascontiguousarray(round_clip_uint8(out))
 
 
@@ -461,6 +468,70 @@ def apply_small_elastic_displacement(
     return _bilinear_sample_grid(arr, xx + dx, yy + dy, fill_value=fill_value)
 
 
+def apply_crop_margin_jitter(
+    image: np.ndarray,
+    *,
+    max_pad_px: int,
+    max_crop_px: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Simulate P03 tight or loose line bounding boxes via mild edge padding or cropping."""
+    arr = _validate_line_uint8_array(image)
+    h, w = arr.shape[:2]
+    fill_val = int(np.median(arr[:2, :])) if arr.ndim == 2 else tuple(int(v) for v in np.median(arr[:2, :], axis=(0, 1)))
+
+    # First decide small trim (only if plenty of vertical margin & height stays >= 18 px)
+    top_d = int(rng.integers(-min(max_crop_px, max(0, (h - 18) // 2)), max_pad_px + 1))
+    bot_d = int(rng.integers(-min(max_crop_px, max(0, (h - 18) // 2)), max_pad_px + 1))
+    left_d = int(rng.integers(-min(max_crop_px, max(0, (w - 20) // 4)), max_pad_px + 1))
+    right_d = int(rng.integers(-min(max_crop_px, max(0, (w - 20) // 4)), max_pad_px + 1))
+
+    y0 = max(0, -top_d) if top_d < 0 else 0
+    y1 = h - max(0, -bot_d) if bot_d < 0 else h
+    x0 = max(0, -left_d) if left_d < 0 else 0
+    x1 = w - max(0, -right_d) if right_d < 0 else w
+    if y1 - y0 < 16:
+        y0, y1 = 0, h
+    if x1 - x0 < 16:
+        x0, x1 = 0, w
+
+    cropped = arr[y0:y1, x0:x1]
+    pt = max(0, top_d)
+    pb = max(0, bot_d)
+    pl = max(0, left_d)
+    pr = max(0, right_d)
+    if pt == pb == pl == pr == 0:
+        return np.ascontiguousarray(cropped)
+
+    if cropped.ndim == 2:
+        padded = np.pad(cropped, ((pt, pb), (pl, pr)), mode="edge")
+        return np.ascontiguousarray(padded)
+    padded = np.pad(cropped, ((pt, pb), (pl, pr), (0, 0)), mode="edge")
+    return np.ascontiguousarray(padded)
+
+
+def apply_dpi_resample(
+    image: np.ndarray,
+    *,
+    scale_factor: float,
+) -> np.ndarray:
+    """Downscale and upsample back via bilinear grid to mimic lower-DPI scan rasterization."""
+    arr = _validate_line_uint8_array(image)
+    s = float(scale_factor)
+    h, w = arr.shape[:2]
+    low_h = max(12, int(round(h * s)))
+    low_w = max(16, int(round(w * s)))
+    if low_h >= h and low_w >= w:
+        return arr.copy()
+
+    from PIL import Image
+
+    pil = Image.fromarray(arr)
+    small = pil.resize((low_w, low_h), resample=Image.Resampling.BILINEAR)
+    restored = small.resize((w, h), resample=Image.Resampling.BILINEAR)
+    return np.ascontiguousarray(np.asarray(restored, dtype=np.uint8))
+
+
 class TrainingAugmentor:
     """Applies profile-appropriate, label-preserving augmentations ONLY to the ``train`` split."""
 
@@ -571,6 +642,24 @@ class TrainingAugmentor:
             nsigma = float(gen.uniform(float(noise_cfg["gaussian_sigma_min"]), float(noise_cfg["gaussian_sigma_max"])))
             out = apply_scan_noise(out, noise_sigma=nsigma, rng=gen)
             applied.append({"transform": "scan_noise", "gaussian_sigma": round(nsigma, 4)})
+
+        jitter_cfg = self.config.crop_margin_jitter
+        if jitter_cfg.get("enabled") and float(gen.random()) < float(jitter_cfg["probability"]):
+            max_pad = int(jitter_cfg.get("max_pad_px", 6))
+            max_crop = int(jitter_cfg.get("max_crop_px", 2))
+            out = apply_crop_margin_jitter(out, max_pad_px=max_pad, max_crop_px=max_crop, rng=gen)
+            applied.append({"transform": "crop_margin_jitter"})
+
+        dpi_cfg = self.config.dpi_resample
+        if dpi_cfg.get("enabled") and float(gen.random()) < float(dpi_cfg["probability"]):
+            scale = float(gen.uniform(float(dpi_cfg.get("min_scale", 0.58)), float(dpi_cfg.get("max_scale", 0.92))))
+            out = apply_dpi_resample(out, scale_factor=scale)
+            applied.append({"transform": "dpi_resample", "scale": round(scale, 3)})
+
+        pol_cfg = self.config.polarity_invert
+        if pol_cfg.get("enabled") and float(gen.random()) < float(pol_cfg["probability"]):
+            out = np.ascontiguousarray(255 - out)
+            applied.append({"transform": "polarity_invert"})
 
         return AugmentationResult(
             image=out,

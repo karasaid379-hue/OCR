@@ -1,0 +1,57 @@
+{
+  "policy_id": "rtl_printed_realistic_v2",
+  "schema_version": "p04_augmentation_policy_v1",
+  "description": "Diacritic-safe realistic multi-font, multi-DPI printed Arabic/Ottoman augmentation policy (never horizontally flipped).",
+  "allowed_splits": ["train"],
+  "allow_horizontal_flip": false,
+  "allow_vertical_flip": false,
+  "fill_value": 255,
+  "small_rotation": {
+    "enabled": true,
+    "probability": 0.3,
+    "min_angle_deg": -1.2,
+    "max_angle_deg": 1.2
+  },
+  "contrast_brightness": {
+    "enabled": true,
+    "probability": 0.45,
+    "contrast_min": 0.75,
+    "contrast_max": 1.2,
+    "brightness_min": -18.0,
+    "brightness_max": 18.0
+  },
+  "mild_gaussian_blur": {
+    "enabled": true,
+    "probability": 0.15,
+    "kernel_size": 3,
+    "sigma_min": 0.3,
+    "sigma_max": 0.6
+  },
+  "scan_noise": {
+    "enabled": true,
+    "probability": 0.25,
+    "gaussian_sigma_min": 1.5,
+    "gaussian_sigma_max": 6.0
+  },
+  "subtle_perspective": {
+    "enabled": true,
+    "probability": 0.15,
+    "max_shift_ratio": 0.014
+  },
+  "crop_margin_jitter": {
+    "enabled": true,
+    "probability": 0.35,
+    "max_pad_px": 6,
+    "max_crop_px": 1
+  },
+  "dpi_resample": {
+    "enabled": true,
+    "probability": 0.25,
+    "min_scale": 0.65,
+    "max_scale": 0.94
+  },
+  "polarity_invert": {
+    "enabled": false
+  }
+}
+

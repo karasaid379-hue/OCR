@@ -181,6 +181,22 @@ class CRNNLineTrainer:
                 T_max=max(1, tc.epochs),
                 eta_min=tc.min_learning_rate,
             )
+        if tc.lr_scheduler == "cosine_warmup":
+            warmup = min(max(0, tc.warmup_epochs), max(1, tc.epochs - 1))
+            min_ratio = float(tc.min_learning_rate) / max(float(tc.learning_rate), 1e-12)
+            total_epochs = max(1, tc.epochs)
+
+            def _lr_lambda(ep_idx: int) -> float:
+                # PyTorch calls LambdaLR(0) on init (for epoch 1), then step() -> ep_idx=1 for epoch 2.
+                cur = ep_idx + 1
+                if warmup > 0 and cur <= warmup:
+                    return max(0.05, float(cur) / float(warmup))
+                progress = float(cur - warmup) / float(max(1, total_epochs - warmup))
+                progress = min(1.0, max(0.0, progress))
+                cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+                return max(min_ratio, min_ratio + (1.0 - min_ratio) * cosine)
+
+            return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
         return None
 
     def _evaluate_split(
@@ -301,11 +317,18 @@ class CRNNLineTrainer:
             shuffle=False,
             num_workers=tc.num_workers,
             seed=tc.random_seed,
+            use_width_bucketing=tc.use_width_bucketing,
         )
-        # Deterministic unaugmented eval view of train split for apples-to-apples train CER/WER curve.
+        # Deterministic unaugmented eval view of train split (capped at 1024 records for large corpora).
+        train_records = self.train_dataset.records
+        if len(train_records) > 1024:
+            step = max(1, len(train_records) // 1024)
+            train_eval_records = train_records[::step][:1024]
+        else:
+            train_eval_records = train_records
         train_eval_dataset = ManifestLineDataset(
             split_name="train",
-            records=self.train_dataset.records,
+            records=train_eval_records,
             charset=self.charset,
             model_config=self.model_config,
             preprocessing_pipeline=self.train_dataset.preprocessing_pipeline,
@@ -319,6 +342,7 @@ class CRNNLineTrainer:
             shuffle=False,
             num_workers=tc.num_workers,
             seed=tc.random_seed,
+            use_width_bucketing=tc.use_width_bucketing,
         )
 
         best_epoch = 0
@@ -342,6 +366,7 @@ class CRNNLineTrainer:
                 shuffle=True,
                 num_workers=tc.num_workers,
                 seed=tc.random_seed + epoch,
+                use_width_bucketing=tc.use_width_bucketing,
             )
 
             epoch_train_loss = 0.0
@@ -484,6 +509,15 @@ class CRNNLineTrainer:
             with metrics_jsonl_path.open("a", encoding="utf-8") as jf:
                 jf.write(json.dumps(ep_dict, ensure_ascii=False) + "\n")
             _write_csv_atomic(metrics_csv_path, csv_rows)
+            provenance["result_summary"] = {
+                "best_epoch": best_epoch,
+                "best_val_cer": round(best_val_cer, 6),
+                "best_val_wer": round(best_val_wer, 6),
+                "best_val_loss": round(best_val_loss, 6),
+                "epochs_completed": len(history),
+                "stopped_early": False,
+            }
+            _write_json_atomic(run_metadata_path, provenance)
 
             if verbose and (epoch == 1 or improved or epoch % 5 == 0 or epoch == tc.epochs):
                 star = "*" if improved else " "

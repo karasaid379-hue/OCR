@@ -89,6 +89,7 @@ def collate_line_batch(
             in_channels=config.in_channels,
             min_width=config.min_image_width,
             max_width=config.max_image_width,
+            contrast_normalization=config.contrast_normalization,
         )
         normalized_tensors.append(sample.tensor)
         widths.append(sample.scaled_width)
