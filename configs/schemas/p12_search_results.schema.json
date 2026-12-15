@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p12_search_results_v1.schema.json",
+  "title": "MIRAS OCR Search Results (p12_search_results_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "query",
+    "search_tier",
+    "match_mode",
+    "filters",
+    "normalized_queries_by_profile",
+    "total_hits",
+    "redacted_hit_count",
+    "banners",
+    "hits"
+  ],
+  "properties": {
+    "schema_version": { "const": "p12_search_results_v1" },
+    "query": { "type": "string", "minLength": 1 },
+    "search_tier": { "enum": ["raw", "normalized", "strict", "broad"] },
+    "match_mode": { "enum": ["substring", "token", "phrase"] },
+    "filters": { "$ref": "#/$defs/search_filters" },
+    "normalized_queries_by_profile": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "total_hits": { "type": "integer", "minimum": 0 },
+    "redacted_hit_count": { "type": "integer", "minimum": 0 },
+    "banners": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "hits": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/search_hit" }
+    }
+  },
+  "$defs": {
+    "search_filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_ids",
+        "language_codes",
+        "script_codes",
+        "text_modalities",
+        "source_ids",
+        "document_ids",
+        "page_ids",
+        "include_streams",
+        "exclude_streams",
+        "min_confidence"
+      ],
+      "properties": {
+        "profile_ids": { "type": "array", "items": { "type": "string" } },
+        "language_codes": { "type": "array", "items": { "type": "string" } },
+        "script_codes": { "type": "array", "items": { "type": "string" } },
+        "text_modalities": { "type": "array", "items": { "type": "string" } },
+        "source_ids": { "type": "array", "items": { "type": "string" } },
+        "document_ids": { "type": "array", "items": { "type": "string" } },
+        "page_ids": { "type": "array", "items": { "type": "string" } },
+        "include_streams": { "type": "array", "items": { "type": "string" } },
+        "exclude_streams": { "type": "array", "items": { "type": "string" } },
+        "min_confidence": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x_min", "y_min", "x_max", "y_max", "coordinate_frame"],
+      "properties": {
+        "x_min": { "type": "integer", "minimum": 0 },
+        "y_min": { "type": "integer", "minimum": 0 },
+        "x_max": { "type": "integer", "minimum": 1 },
+        "y_max": { "type": "integer", "minimum": 1 },
+        "coordinate_frame": { "const": "original_page" }
+      }
+    },
+    "polygon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["points", "coordinate_frame"],
+      "properties": {
+        "points": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number" }
+          }
+        },
+        "coordinate_frame": { "const": "original_page" }
+      }
+    },
+    "match_span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "matched_text"],
+      "properties": {
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "matched_text": { "type": "string" }
+      }
+    },
+    "search_hit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line_uid",
+        "document_id",
+        "source_id",
+        "page_id",
+        "page_index",
+        "line_id",
+        "profile_id",
+        "language_code",
+        "script_code",
+        "reading_direction",
+        "text_modality",
+        "writing_style",
+        "stream",
+        "region_id",
+        "region_class",
+        "reading_order",
+        "bbox",
+        "polygon",
+        "confidence",
+        "review_status",
+        "access_control_policy",
+        "redacted_for_privacy",
+        "title",
+        "author",
+        "date_or_period",
+        "archive_or_publisher",
+        "catalog_id",
+        "work_type",
+        "initial_ocr_text_raw",
+        "text_raw",
+        "text_normalized",
+        "text_search_strict",
+        "text_search_broad",
+        "matched_field",
+        "match_spans_tier",
+        "match_spans_raw",
+        "highlighted_text_raw"
+      ],
+      "properties": {
+        "line_uid": { "type": "string", "minLength": 1 },
+        "document_id": { "type": "string", "minLength": 1 },
+        "source_id": { "type": "string", "minLength": 1 },
+        "page_id": { "type": "string", "minLength": 1 },
+        "page_index": { "type": "integer", "minimum": 0 },
+        "line_id": { "type": "string", "minLength": 1 },
+        "profile_id": { "type": "string", "minLength": 1 },
+        "language_code": { "enum": ["tr", "ota", "ar"] },
+        "script_code": { "enum": ["Latn", "Arab"] },
+        "reading_direction": { "enum": ["ltr", "rtl"] },
+        "text_modality": { "enum": ["printed", "handwritten"] },
+        "writing_style": { "type": ["string", "null"] },
+        "stream": { "enum": ["primary", "footnote", "marginalia", "non_text"] },
+        "region_id": { "type": ["string", "null"] },
+        "region_class": { "type": ["string", "null"] },
+        "reading_order": { "type": "integer", "minimum": 0 },
+        "bbox": {
+          "anyOf": [
+            { "$ref": "#/$defs/bbox" },
+            { "type": "null" }
+          ]
+        },
+        "polygon": {
+          "anyOf": [
+            { "$ref": "#/$defs/polygon" },
+            { "type": "null" }
+          ]
+        },
+        "confidence": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "review_status": { "type": "string", "minLength": 1 },
+        "access_control_policy": {
+          "enum": ["public_open", "local_research_only", "private_access_controlled"]
+        },
+        "redacted_for_privacy": { "type": "boolean" },
+        "title": { "type": ["string", "null"] },
+        "author": { "type": ["string", "null"] },
+        "date_or_period": { "type": ["string", "null"] },
+        "archive_or_publisher": { "type": ["string", "null"] },
+        "catalog_id": { "type": ["string", "null"] },
+        "work_type": { "type": ["string", "null"] },
+        "initial_ocr_text_raw": { "type": ["string", "null"] },
+        "text_raw": { "type": "string" },
+        "text_normalized": { "type": "string" },
+        "text_search_strict": { "type": "string" },
+        "text_search_broad": { "type": "string" },
+        "matched_field": {
+          "enum": ["text_raw", "text_normalized", "text_search_strict", "text_search_broad"]
+        },
+        "match_spans_tier": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/match_span" }
+        },
+        "match_spans_raw": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/match_span" }
+        },
+        "highlighted_text_raw": { "type": "string" }
+      }
+    }
+  }
+}

@@ -40,6 +40,15 @@ data/lines/
 data/annotations/
 data/splits/
 data/manifests/
+data/indices/
+
+# Local SQLite search index databases
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
 
 # Generated outputs and experiment logs
 outputs/
