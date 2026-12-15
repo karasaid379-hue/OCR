@@ -177,15 +177,92 @@ def segment_lines_in_regions(
             band_flags.append((False, ["isolated_component_line"]))
             line_bodies.append([orphan])
 
-        # Drop empty bands and sort top-to-bottom
-        active_entries = [
+        # Drop empty bands
+        raw_active_entries = [
             (band, flags, blist)
             for band, flags, blist in zip(refined_bands, band_flags, line_bodies)
             if blist
         ]
+
+        # Horizontal gap sub-clustering: split side-by-side blocks sharing a Y-band when
+        # separated by a large horizontal gap (>= max(64, 4.5 * band_h_med)).
+        active_entries: list[tuple[tuple[int, int], tuple[bool, list[str]], list[ConnectedComponent]]] = []
+        for band, flags, blist in raw_active_entries:
+            if len(blist) < 2:
+                active_entries.append((band, flags, blist))
+                continue
+            by_x = sorted(blist, key=lambda c: (c.bbox.x_min, c.bbox.y_min))
+            band_h_med = max(8.0, float(np.median([c.bbox.height for c in by_x])))
+            split_gap = max(64, int(round(4.5 * band_h_med)))
+            x_clusters: list[list[ConnectedComponent]] = [[by_x[0]]]
+            cur_x_max = by_x[0].bbox.x_max
+            for comp in by_x[1:]:
+                if comp.bbox.x_min - cur_x_max >= split_gap:
+                    x_clusters.append([comp])
+                else:
+                    x_clusters[-1].append(comp)
+                if comp.bbox.x_max > cur_x_max:
+                    cur_x_max = comp.bbox.x_max
+
+            if len(x_clusters) == 1:
+                active_entries.append((band, flags, blist))
+                continue
+
+            for sub_comps in x_clusters:
+                sub_h_med = max(8.0, float(np.median([c.bbox.height for c in sub_comps])))
+                sy0 = min(c.bbox.y_min for c in sub_comps)
+                sy1 = max(c.bbox.y_max for c in sub_comps)
+                if (sy1 - sy0) > 1.85 * sub_h_med and len(sub_comps) >= 2:
+                    sub_mask = build_component_mask((page_h, page_w), sub_comps, label_map=label_map)
+                    sub_hp = compute_horizontal_projection(sub_mask)
+                    sub_bands = extract_active_bands_1d(
+                        sub_hp.astype(np.float64),
+                        min_value=1.0,
+                        merge_gap=config.line_merge_gap_px,
+                        min_band_length=1,
+                    )
+                    if not sub_bands:
+                        sub_bands = ((sy0, sy1),)
+                    sub_buckets: list[list[ConnectedComponent]] = [[] for _ in sub_bands]
+                    for sc in sub_comps:
+                        b_idx = 0
+                        best_ov = -1
+                        for k_idx, (by0_s, by1_s) in enumerate(sub_bands):
+                            ov = min(sc.bbox.y_max, by1_s) - max(sc.bbox.y_min, by0_s)
+                            if ov > best_ov:
+                                best_ov = ov
+                                b_idx = k_idx
+                        sub_buckets[b_idx].append(sc)
+                    for sb_band, sb_list in zip(sub_bands, sub_buckets):
+                        if sb_list:
+                            active_entries.append((sb_band, (False, []), sb_list))
+                else:
+                    active_entries.append(((sy0, sy1), (False, []), sub_comps))
+
         active_entries.sort(key=lambda item: (item[0][0], item[0][1]))
 
-        # Assign every DIACRITIC_OR_DOT component to its best parent line
+        # Prune isolated sub-character decorative ornament crumbs (e.g. standalone tiny stars)
+        # that shared a region's bounding box with a paragraph above them.
+        if len(active_entries) >= 2 and body_h_med >= 16.0:
+            filtered_active: list[tuple[tuple[int, int], tuple[bool, list[str]], list[ConnectedComponent]]] = []
+            for entry in active_entries:
+                bl = entry[2]
+                e_box = bl[0].bbox
+                for item in bl[1:]:
+                    e_box = e_box.union(item.bbox)
+                e_area = sum(item.area for item in bl)
+                is_tiny_ornament = (
+                    len(bl) <= 2
+                    and e_box.height < 0.55 * body_h_med
+                    and e_box.width < 0.90 * body_h_med
+                    and e_area <= 0.45 * body_h_med * body_h_med
+                )
+                if not is_tiny_ornament:
+                    filtered_active.append(entry)
+            if filtered_active:
+                active_entries = filtered_active
+
+        # Assign every DIACRITIC_OR_DOT component to its best parent line (scale-aware)
         line_diacritics: list[list[ConnectedComponent]] = [[] for _ in active_entries]
         diacritic_warnings: list[list[str]] = [[] for _ in active_entries]
         line_y_spans = [
@@ -201,11 +278,19 @@ def segment_lines_in_regions(
             fallback_candidates: list[tuple[float, int]] = []
             for idx, (_, _, blist) in enumerate(active_entries):
                 ly0, ly1 = line_y_spans[idx]
+                line_h = float(max(1, ly1 - ly0))
+                v_ov = float(max(0, min(diac.bbox.y_max, ly1) - max(diac.bbox.y_min, ly0)))
                 dy = _dy_gap_span(diac.bbox, ly0, ly1)
                 min_dx = min(_dx_gap(diac.bbox, b.bbox) for b in blist)
-                score = dy + 0.35 * min_dx
+                if min_dx <= max(8.0, 0.25 * line_h) and dy <= 0.60 * line_h:
+                    scale_ratio = max(1.0, line_h / max(body_h_med, 12.0))
+                    eff_dy = dy / scale_ratio
+                else:
+                    eff_dy = dy
+                score = eff_dy + 0.35 * min_dx - 2.0 * v_ov
                 fallback_candidates.append((score, idx))
-                if min_dx <= max_diac_x:
+                line_max_dx = max(max_diac_x, 0.45 * line_h)
+                if min_dx <= line_max_dx:
                     prox_candidates.append((score, idx))
             if prox_candidates:
                 _, chosen_idx = min(prox_candidates, key=lambda item: item[0])
@@ -223,14 +308,50 @@ def segment_lines_in_regions(
             for c in all_line_comps[1:]:
                 core = core.union(c.bbox)
             core_boxes.append(core)
+            eff_pad_left = max(config.pad_left_px, int(round(config.pad_x_body_scale * core.height)))
+            eff_pad_right = max(config.pad_right_px, int(round(config.pad_x_body_scale * core.height)))
+            eff_pad_top = max(config.pad_top_px, int(round(config.pad_y_body_scale * core.height)))
+            eff_pad_bottom = max(config.pad_bottom_px, int(round(config.pad_y_body_scale * core.height)))
+            exp_box = core.expand(
+                eff_pad_left,
+                eff_pad_top,
+                eff_pad_right,
+                eff_pad_bottom,
+                max_width=page_w,
+                max_height=page_h,
+            )
+
+            px0, py0, px1, py1 = exp_box.x_min, exp_box.y_min, exp_box.x_max, exp_box.y_max
+            if draft.clip_bbox is not None:
+                safe_clip = draft.clip_bbox.union(core)
+                px0 = max(px0, safe_clip.x_min)
+                py0 = max(py0, safe_clip.y_min)
+                px1 = min(px1, safe_clip.x_max)
+                py1 = min(py1, safe_clip.y_max)
+            for sbox in draft.separator_bboxes:
+                ov_y = (min(py1, sbox.y_max) - max(py0, sbox.y_min)) > 0
+                ov_x = (min(px1, sbox.x_max) - max(px0, sbox.x_min)) > 0
+                if not (ov_x and ov_y):
+                    continue
+                if sbox.x_max <= core.x_min and sbox.x_max + 1 <= core.x_min:
+                    px0 = max(px0, sbox.x_max + 1)
+                if sbox.x_min >= core.x_max and sbox.x_min - 1 >= core.x_max:
+                    px1 = min(px1, sbox.x_min - 1)
+                if sbox.y_max <= core.y_min and sbox.y_max + 1 <= core.y_min:
+                    py0 = max(py0, sbox.y_max + 1)
+                if sbox.y_min >= core.y_max and sbox.y_min - 1 >= core.y_max:
+                    py1 = min(py1, sbox.y_min - 1)
+            px0 = min(px0, core.x_min)
+            py0 = min(py0, core.y_min)
+            px1 = max(px1, core.x_max)
+            py1 = max(py1, core.y_max)
             padded_boxes.append(
-                core.expand(
-                    config.pad_left_px,
-                    config.pad_top_px,
-                    config.pad_right_px,
-                    config.pad_bottom_px,
-                    max_width=page_w,
-                    max_height=page_h,
+                BoundingBox(
+                    x_min=px0,
+                    y_min=py0,
+                    x_max=px1,
+                    y_max=py1,
+                    coordinate_frame=working_frame,
                 )
             )
 

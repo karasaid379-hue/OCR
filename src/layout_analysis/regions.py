@@ -37,6 +37,483 @@ class RegionDraft:
     region: LayoutRegion
     body_components: tuple[ConnectedComponent, ...]
     diacritic_components: tuple[ConnectedComponent, ...]
+    clip_bbox: BoundingBox | None = None
+    separator_bboxes: tuple[BoundingBox, ...] = ()
+
+
+def _touches_component_pixels(
+    comp: ConnectedComponent,
+    target_comp: ConnectedComponent,
+    label_map: np.ndarray,
+    body_h_med: float,
+) -> bool:
+    """Return True if ``target_comp`` actually has foreground pixels near ``comp.bbox``."""
+    h, w = label_map.shape
+    pad = max(4, int(round(0.35 * body_h_med)))
+    y0 = max(0, comp.bbox.y_min - pad)
+    y1 = min(h, comp.bbox.y_max + pad)
+    x0 = max(0, comp.bbox.x_min - pad)
+    x1 = min(w, comp.bbox.x_max + pad)
+    sub = label_map[y0:y1, x0:x1]
+    if bool(np.any(sub == target_comp.component_id)):
+        return True
+
+    # Also absorb if `target_comp` tightly surrounds `comp` on all four cardinal directions.
+    cx = int(min(max(0, round(comp.centroid_x)), w - 1))
+    cy = int(min(max(0, round(comp.centroid_y)), h - 1))
+    ray = max(20, int(round(2.0 * body_h_med)))
+    tb = target_comp.bbox
+    rx0, rx1 = max(tb.x_min, cx - ray), min(tb.x_max, cx + ray + 1)
+    ry0, ry1 = max(tb.y_min, cy - ray), min(tb.y_max, cy + ray + 1)
+    tid = target_comp.component_id
+    has_up = ry0 < cy and bool(np.any(label_map[ry0:cy, cx] == tid))
+    has_down = cy + 1 < ry1 and bool(np.any(label_map[cy + 1 : ry1, cx] == tid))
+    has_left = rx0 < cx and bool(np.any(label_map[cy, rx0:cx] == tid))
+    has_right = cx + 1 < rx1 and bool(np.any(label_map[cy, cx + 1 : rx1] == tid))
+    return has_up and has_down and has_left and has_right
+
+
+def _extract_table_cells(
+    tbl: ConnectedComponent,
+    enclosed_bodies: Sequence[ConnectedComponent],
+    enclosed_diacs: Sequence[ConnectedComponent],
+    label_map: np.ndarray,
+    body_h_med: float,
+    direction: ReadingDirection,
+    working_frame: CoordinateFrame,
+) -> list[tuple[BoundingBox, list[ConnectedComponent], list[ConnectedComponent]]]:
+    """Decompose a populated ``TABLE_GRID`` or closed diagram box into interior cell sub-regions."""
+    from src.layout_analysis.connected_components import extract_connected_components
+
+    tb = tbl.bbox
+    bw, bh = tb.width, tb.height
+    grid_sub = label_map[tb.y_min : tb.y_max, tb.x_min : tb.x_max] == tbl.component_id
+
+    # 3x3 binary dilation seals 1px corner anti-aliasing gaps before interior cavity labeling
+    gp = np.pad(grid_sub, 1, mode="constant", constant_values=False)
+    grid_closed = (
+        gp[:-2, :-2]
+        | gp[:-2, 1:-1]
+        | gp[:-2, 2:]
+        | gp[1:-1, :-2]
+        | gp[1:-1, 1:-1]
+        | gp[1:-1, 2:]
+        | gp[2:, :-2]
+        | gp[2:, 1:-1]
+        | gp[2:, 2:]
+    )
+
+    min_cell_area = max(64, int(round(1.5 * body_h_med * body_h_med)))
+    _, bg_comps = extract_connected_components(~grid_closed, connectivity=4, coordinate_frame=working_frame)
+
+    cell_boxes: list[BoundingBox] = []
+    for c in bg_comps:
+        if c.area < min_cell_area:
+            continue
+        cb = c.bbox
+        # Skip exterior background corners of rounded rectangles or exterior leaks
+        touches_corner = (
+            (cb.x_min == 0 and cb.y_min == 0)
+            or (cb.x_max == bw and cb.y_min == 0)
+            or (cb.x_min == 0 and cb.y_max == bh)
+            or (cb.x_max == bw and cb.y_max == bh)
+        )
+        if touches_corner or (cb.width >= bw - 1 and cb.height >= bh - 1):
+            continue
+        cell_boxes.append(
+            BoundingBox(
+                x_min=tb.x_min + cb.x_min,
+                y_min=tb.y_min + cb.y_min,
+                x_max=tb.x_min + cb.x_max,
+                y_max=tb.y_min + cb.y_max,
+                coordinate_frame=working_frame,
+            )
+        )
+
+    # Fallback rule-projection grid split when broken borders caused cavities to touch corners
+    if not cell_boxes:
+        h_bands = extract_active_bands_1d(
+            (np.sum(grid_sub, axis=1) >= 0.45 * bw).astype(np.float64),
+            min_value=1.0,
+            merge_gap=2,
+        )
+        v_bands = extract_active_bands_1d(
+            (np.sum(grid_sub, axis=0) >= 0.45 * bh).astype(np.float64),
+            min_value=1.0,
+            merge_gap=2,
+        )
+        y_intervals: list[tuple[int, int]] = []
+        if len(h_bands) >= 2:
+            for i in range(len(h_bands) - 1):
+                if h_bands[i + 1][0] - h_bands[i][1] >= max(8, int(round(0.6 * body_h_med))):
+                    y_intervals.append((tb.y_min + h_bands[i][1], tb.y_min + h_bands[i + 1][0]))
+        if not y_intervals and bh > 6:
+            y_intervals = [(tb.y_min + 2, tb.y_max - 2)]
+
+        x_intervals: list[tuple[int, int]] = []
+        if len(v_bands) >= 2:
+            for i in range(len(v_bands) - 1):
+                if v_bands[i + 1][0] - v_bands[i][1] >= max(8, int(round(0.6 * body_h_med))):
+                    x_intervals.append((tb.x_min + v_bands[i][1], tb.x_min + v_bands[i + 1][0]))
+        if not x_intervals and bw > 6:
+            x_intervals = [(tb.x_min + 2, tb.x_max - 2)]
+
+        for ry0, ry1 in y_intervals:
+            for rx0, rx1 in x_intervals:
+                if rx1 > rx0 + 2 and ry1 > ry0 + 2:
+                    cell_boxes.append(
+                        BoundingBox(
+                            x_min=rx0,
+                            y_min=ry0,
+                            x_max=rx1,
+                            y_max=ry1,
+                            coordinate_frame=working_frame,
+                        )
+                    )
+
+    if not cell_boxes:
+        pad_x = min(3, max(1, bw // 10))
+        pad_y = min(3, max(1, bh // 10))
+        if tb.width > 2 * pad_x and tb.height > 2 * pad_y:
+            cell_boxes = [
+                BoundingBox(
+                    x_min=tb.x_min + pad_x,
+                    y_min=tb.y_min + pad_y,
+                    x_max=tb.x_max - pad_x,
+                    y_max=tb.y_max - pad_y,
+                    coordinate_frame=working_frame,
+                )
+            ]
+        else:
+            cell_boxes = [tb]
+
+    cell_bodies: list[list[ConnectedComponent]] = [[] for _ in cell_boxes]
+    cell_diacs: list[list[ConnectedComponent]] = [[] for _ in cell_boxes]
+
+    def _assign_to_cell(comp: ConnectedComponent) -> int:
+        if len(cell_boxes) == 1:
+            return 0
+        for idx, cb in enumerate(cell_boxes):
+            if _centroid_inside(comp, cb):
+                return idx
+        best_idx = 0
+        best_dist = float("inf")
+        for idx, cb in enumerate(cell_boxes):
+            dx = max(0.0, float(cb.x_min - comp.centroid_x), float(comp.centroid_x - cb.x_max))
+            dy = max(0.0, float(cb.y_min - comp.centroid_y), float(comp.centroid_y - cb.y_max))
+            dist = dx * dx + dy * dy
+            if dist < best_dist:
+                best_dist = dist
+                best_idx = idx
+        return best_idx
+
+    for c in enclosed_bodies:
+        cell_bodies[_assign_to_cell(c)].append(c)
+    for c in enclosed_diacs:
+        cell_diacs[_assign_to_cell(c)].append(c)
+
+    populated = [
+        (cb, b_list, d_list)
+        for cb, b_list, d_list in zip(cell_boxes, cell_bodies, cell_diacs)
+        if b_list
+    ]
+    if not populated:
+        return []
+
+    # Sort populated cells in reading-order tiers (row-major top->bottom, LTR or RTL per tier)
+    populated.sort(key=lambda item: (item[0].y_min, item[0].x_min))
+    tiers: list[list[tuple[BoundingBox, list[ConnectedComponent], list[ConnectedComponent]]]] = [[populated[0]]]
+    for item in populated[1:]:
+        placed = False
+        for tier in tiers:
+            ref_box = tier[0][0]
+            ov = min(item[0].y_max, ref_box.y_max) - max(item[0].y_min, ref_box.y_min)
+            min_h = max(1, min(item[0].height, ref_box.height))
+            if float(ov) / float(min_h) >= 0.45:
+                tier.append(item)
+                placed = True
+                break
+        if not placed:
+            tiers.append([item])
+
+    ordered_cells: list[tuple[BoundingBox, list[ConnectedComponent], list[ConnectedComponent]]] = []
+    for tier in tiers:
+        if direction == ReadingDirection.LTR:
+            tier.sort(key=lambda item: (item[0].x_min, item[0].y_min))
+        else:
+            tier.sort(key=lambda item: (-item[0].x_max, item[0].y_min))
+        ordered_cells.extend(tier)
+    return ordered_cells
+
+
+def _filter_graphic_clusters_and_connectors(
+    bodies: list[ConnectedComponent],
+    diacritics: list[ConnectedComponent],
+    fg_mask: np.ndarray,
+    body_h_med: float,
+    page_shape: tuple[int, int],
+    direction: ReadingDirection,
+    page_index: int,
+    transform: PageCoordinateTransform,
+    next_region_id_fn,
+) -> tuple[list[ConnectedComponent], list[ConnectedComponent], list[RegionDraft]]:
+    """Filter 2D QR/matrix blocks, tall decorative emblems, and isolated diagram arrows/ornaments."""
+    page_h, page_w = page_shape
+    working_frame = transform.working_frame
+    all_comps = bodies + diacritics
+    if not all_comps:
+        return bodies, diacritics, []
+
+    non_text_ids: set[int] = set()
+    extra_drafts: list[RegionDraft] = []
+
+    # 1. Tall decorative graphic bars/arcs next to shorter stacked text (e.g. left vertical wing emblems)
+    min_emblem_h = max(130.0, 4.0 * body_h_med)
+    for c in bodies:
+        if c.bbox.height >= min_emblem_h and c.bbox.height <= 0.35 * page_h and c.aspect_ratio <= 0.22:
+            # Ensure no horizontally chained glyph of matching scale exists
+            has_same_scale_peer = any(
+                p.component_id != c.component_id
+                and 0.65 * c.bbox.height <= p.bbox.height <= 1.45 * c.bbox.height
+                and p.aspect_ratio > 0.22
+                and max(0, c.bbox.x_min - p.bbox.x_max, p.bbox.x_min - c.bbox.x_max) <= 1.5 * c.bbox.height
+                and (min(c.bbox.y_max, p.bbox.y_max) - max(c.bbox.y_min, p.bbox.y_min)) >= 0.50 * min(c.bbox.height, p.bbox.height)
+                for p in bodies
+            )
+            if not has_same_scale_peer:
+                non_text_ids.add(c.component_id)
+                reg = _make_region(
+                    region_id=next_region_id_fn("region"),
+                    page_index=page_index,
+                    region_class=RegionClass.IMAGE,
+                    stream=StreamKind.NON_TEXT,
+                    direction=direction,
+                    working_bbox=c.bbox,
+                    transform=transform,
+                    body_components=[c],
+                    confidence=0.88,
+                    requires_manual_review=False,
+                    warnings=("non_text_image_region_detected",),
+                )
+                extra_drafts.append(RegionDraft(region=reg, body_components=(), diacritic_components=()))
+
+    # 2. 2D QR-code / dense checkerboard matrix graphic cluster detection
+    remaining_for_qr = [c for c in all_comps if c.component_id not in non_text_ids]
+    qr_gap = max(10, int(round(0.55 * body_h_med)))
+    min_qr_dim = max(48, int(round(2.2 * body_h_med)))
+    visited_qr: set[int] = set()
+
+    for seed in remaining_for_qr:
+        if seed.component_id in visited_qr or seed.component_id in non_text_ids:
+            continue
+        if seed.bbox.height > 0.9 * min_qr_dim and seed.area < 0.015 * page_h * page_w:
+            pass
+        cluster: list[ConnectedComponent] = [seed]
+        visited_qr.add(seed.component_id)
+        queue = [seed]
+        while queue:
+            cur = queue.pop(0)
+            for cand in remaining_for_qr:
+                if cand.component_id in visited_qr or cand.component_id in non_text_ids:
+                    continue
+                if cand.bbox.height > max(120.0, 2.6 * body_h_med) and cand.bbox.width > max(120.0, 2.6 * body_h_med):
+                    continue
+                dx = max(0, cur.bbox.x_min - cand.bbox.x_max, cand.bbox.x_min - cur.bbox.x_max)
+                dy = max(0, cur.bbox.y_min - cand.bbox.y_max, cand.bbox.y_min - cur.bbox.y_max)
+                if dx <= qr_gap and dy <= qr_gap:
+                    visited_qr.add(cand.component_id)
+                    cluster.append(cand)
+                    queue.append(cand)
+
+        if len(cluster) < 20:
+            continue
+        cl_box = _union_component_bboxes(cluster, working_frame)
+        if cl_box.width < min_qr_dim or cl_box.height < min_qr_dim:
+            continue
+        cl_aspect = float(cl_box.width) / float(max(1, cl_box.height))
+        if not (0.72 <= cl_aspect <= 1.38):
+            continue
+        med_area = float(np.median([c.area for c in cluster]))
+        if med_area > 0.04 * float(cl_box.area):
+            continue
+
+        # Check inner 80% 2D projection density: QR grids have ink on almost every inner row and column
+        ix0 = cl_box.x_min + max(1, int(round(0.10 * cl_box.width)))
+        ix1 = cl_box.x_max - max(1, int(round(0.10 * cl_box.width)))
+        iy0 = cl_box.y_min + max(1, int(round(0.10 * cl_box.height)))
+        iy1 = cl_box.y_max - max(1, int(round(0.10 * cl_box.height)))
+        if ix1 <= ix0 or iy1 <= iy0:
+            continue
+        sub_fg = fg_mask[iy0:iy1, ix0:ix1]
+        active_row_frac = float(np.count_nonzero(np.any(sub_fg, axis=1))) / float(sub_fg.shape[0])
+        active_col_frac = float(np.count_nonzero(np.any(sub_fg, axis=0))) / float(sub_fg.shape[1])
+        if active_row_frac >= 0.68 and active_col_frac >= 0.68:
+            for c in cluster:
+                non_text_ids.add(c.component_id)
+            reg = _make_region(
+                region_id=next_region_id_fn("region"),
+                page_index=page_index,
+                region_class=RegionClass.IMAGE,
+                stream=StreamKind.NON_TEXT,
+                direction=direction,
+                working_bbox=cl_box,
+                transform=transform,
+                body_components=[c for c in cluster if c.role == ComponentRole.TEXT_BODY] or cluster,
+                diacritic_components=[c for c in cluster if c.role == ComponentRole.DIACRITIC_OR_DOT],
+                confidence=0.90,
+                requires_manual_review=False,
+                warnings=("non_text_2d_graphic_cluster_detected",),
+            )
+            extra_drafts.append(RegionDraft(region=reg, body_components=(), diacritic_components=()))
+
+    # 3. Isolated single diagram connector arrows (`→`) and tiny decorative stars (`★`)
+    min_iso_dist = max(18.0, 0.9 * body_h_med)
+    live_all = [c for c in all_comps if c.component_id not in non_text_ids]
+    for c in [item for item in bodies if item.component_id not in non_text_ids]:
+        is_connector = c.bbox.height <= 0.62 * body_h_med and c.aspect_ratio >= 2.0
+        is_small_ornament = c.bbox.height <= 0.52 * body_h_med and c.bbox.width <= 0.62 * body_h_med
+        if not (is_connector or is_small_ornament):
+            continue
+        nearest = float("inf")
+        for other in live_all:
+            if other.component_id == c.component_id or other.component_id in non_text_ids:
+                continue
+            dx = float(max(0, c.bbox.x_min - other.bbox.x_max, other.bbox.x_min - c.bbox.x_max))
+            dy = float(max(0, c.bbox.y_min - other.bbox.y_max, other.bbox.y_min - c.bbox.y_max))
+            d = float(np.hypot(dx, dy))
+            if d < nearest:
+                nearest = d
+        if nearest >= min_iso_dist:
+            non_text_ids.add(c.component_id)
+            reg = _make_region(
+                region_id=next_region_id_fn("region"),
+                page_index=page_index,
+                region_class=RegionClass.SEPARATOR,
+                stream=StreamKind.NON_TEXT,
+                direction=direction,
+                working_bbox=c.bbox,
+                transform=transform,
+                body_components=[c],
+                confidence=0.88,
+                requires_manual_review=False,
+            )
+            extra_drafts.append(RegionDraft(region=reg, body_components=(), diacritic_components=()))
+
+    kept_bodies = [c for c in bodies if c.component_id not in non_text_ids]
+    kept_diacs = [c for c in diacritics if c.component_id not in non_text_ids]
+    return kept_bodies, kept_diacs, extra_drafts
+
+
+def _count_horizontal_line_bands(
+    comps: Sequence[ConnectedComponent],
+    label_map: np.ndarray,
+    page_shape: tuple[int, int],
+) -> int:
+    """Count distinct horizontal ink bands occupied by ``comps``."""
+    if not comps:
+        return 0
+    mask = build_component_mask(page_shape, comps, label_map=label_map)
+    h_proj = compute_horizontal_projection(mask)
+    bands = extract_active_bands_1d(h_proj.astype(np.float64), min_value=1.0, merge_gap=2)
+    return len(bands)
+
+
+def _find_emblem_vs_multiline_cut(
+    bodies: Sequence[ConnectedComponent],
+    label_map: np.ndarray,
+    page_shape: tuple[int, int],
+    local_h: float,
+) -> int | None:
+    """Split a tall side emblem/logo from adjacent multi-line text across a narrower valley."""
+    if len(bodies) < 5:
+        return None
+    min_valley = max(14, int(round(0.28 * local_h)))
+    cuts = _find_valid_column_gutters(bodies, label_map, page_shape, min_valley)
+    for xc in cuts:
+        left_b = [c for c in bodies if c.centroid_x < xc]
+        right_b = [c for c in bodies if c.centroid_x >= xc]
+        if not left_b or not right_b:
+            continue
+        for emblem_side, text_side in ((left_b, right_b), (right_b, left_b)):
+            if not (1 <= len(emblem_side) <= 6) or len(text_side) < 4:
+                continue
+            med_text_h = max(8.0, float(np.median([c.bbox.height for c in text_side])))
+            emblem_span_h = max(c.bbox.y_max for c in emblem_side) - min(c.bbox.y_min for c in emblem_side)
+            max_emblem_comp_h = max(c.bbox.height for c in emblem_side)
+            if emblem_span_h >= 1.8 * med_text_h and max_emblem_comp_h >= 1.5 * med_text_h:
+                if _count_horizontal_line_bands(text_side, label_map, page_shape) >= 2:
+                    return xc
+    return None
+
+
+def _recursive_xy_split_strip(
+    bodies: list[ConnectedComponent],
+    diacritics: list[ConnectedComponent],
+    label_map: np.ndarray,
+    page_shape: tuple[int, int],
+    depth: int = 0,
+) -> list[tuple[list[ConnectedComponent], list[ConnectedComponent]]]:
+    """Recursively split heterogeneous multi-block strips using local scale gutters & valleys."""
+    if depth >= 3 or len(bodies) < 4:
+        return [(bodies, diacritics)]
+
+    weights = [float(np.sqrt(float(c.area))) for c in bodies]
+    total_w = sum(weights)
+    if total_w > 0.0:
+        paired = sorted(zip([float(c.bbox.height) for c in bodies], weights), key=lambda p: p[0])
+        cum = 0.0
+        local_h = paired[-1][0]
+        for v, w in paired:
+            cum += w
+            if cum >= 0.5 * total_w:
+                local_h = v
+                break
+    else:
+        local_h = float(np.median([c.bbox.height for c in bodies]))
+    local_h = max(8.0, local_h)
+
+    # Try vertical gutter split first when horizontal clusters sit far apart (> 1.85 * local_h)
+    local_gutter = max(22, int(round(1.85 * local_h)))
+    x_cuts = _find_valid_column_gutters(bodies, label_map, page_shape, local_gutter)
+    if x_cuts:
+        strips = [(sb, sd) for sb, sd in _partition_by_x_cuts(bodies, diacritics, x_cuts) if sb]
+        if len(strips) >= 2:
+            out: list[tuple[list[ConnectedComponent], list[ConnectedComponent]]] = []
+            for sb, sd in strips:
+                out.extend(_recursive_xy_split_strip(sb, sd, label_map, page_shape, depth + 1))
+            return out
+
+    # Try narrower vertical valley separating a tall emblem/logo from adjacent multi-line text
+    emblem_cut = _find_emblem_vs_multiline_cut(bodies, label_map, page_shape, local_h)
+    if emblem_cut is not None:
+        strips = [(sb, sd) for sb, sd in _partition_by_x_cuts(bodies, diacritics, [emblem_cut]) if sb]
+        if len(strips) >= 2:
+            out_e: list[tuple[list[ConnectedComponent], list[ConnectedComponent]]] = []
+            for sb, sd in strips:
+                out_e.extend(_recursive_xy_split_strip(sb, sd, label_map, page_shape, depth + 1))
+            return out_e
+
+    # Otherwise try clean horizontal valley split (>= 1.45 * local_h) if it unlocks column gutters
+    body_mask = build_component_mask(page_shape, bodies, label_map=label_map)
+    h_proj = compute_horizontal_projection(body_mask)
+    active_y = extract_active_bands_1d(h_proj.astype(np.float64), min_value=1.0, merge_gap=1)
+    y_valleys = extract_valleys_1d(active_y, min_valley_width=max(12, int(round(1.45 * local_h))))
+    for vy0, vy1 in y_valleys:
+        y_cut = (vy0 + vy1) // 2
+        tb = [c for c in bodies if c.centroid_y < y_cut]
+        bb = [c for c in bodies if c.centroid_y >= y_cut]
+        if tb and bb and (
+            _find_valid_column_gutters(tb, label_map, page_shape, local_gutter)
+            or _find_valid_column_gutters(bb, label_map, page_shape, local_gutter)
+        ):
+            y_buckets = _partition_by_y_cuts(bodies, diacritics, [y_cut])
+            out_y: list[tuple[list[ConnectedComponent], list[ConnectedComponent]]] = []
+            for yb, yd in y_buckets:
+                if yb:
+                    out_y.extend(_recursive_xy_split_strip(yb, yd, label_map, page_shape, depth + 1))
+            return out_y
+
+    return [(bodies, diacritics)]
 
 
 def _union_component_bboxes(
@@ -320,22 +797,25 @@ def detect_page_regions(
         reg_counter += 1
         return rid
 
-    # 1. Non-text regions first (TABLE, IMAGE, SEPARATOR)
+    all_sep_boxes = tuple(c.bbox for c in separators + tables)
+
+    # 1. Non-text regions first (TABLE with interior cell extraction, IMAGE with pixel overlap, SEPARATOR)
     for tbl in tables:
-        absorbed_bodies = [c for c in bodies if _centroid_inside(c, tbl.bbox)]
-        absorbed_diacs = [c for c in diacritics if _centroid_inside(c, tbl.bbox)]
-        for c in absorbed_bodies + absorbed_diacs:
+        enclosed_bodies = [c for c in bodies if c.component_id not in absorbed_ids and _centroid_inside(c, tbl.bbox)]
+        enclosed_diacs = [c for c in diacritics if c.component_id not in absorbed_ids and _centroid_inside(c, tbl.bbox)]
+        for c in enclosed_bodies + enclosed_diacs:
             absorbed_ids.add(c.component_id)
+        tbl_id = next_region_id("region")
         reg = _make_region(
-            region_id=next_region_id("region"),
+            region_id=tbl_id,
             page_index=page_index,
             region_class=RegionClass.TABLE,
             stream=StreamKind.NON_TEXT,
             direction=config.reading_direction,
             working_bbox=tbl.bbox,
             transform=transform,
-            body_components=[tbl, *absorbed_bodies],
-            diacritic_components=absorbed_diacs,
+            body_components=[tbl],
+            diacritic_components=(),
             confidence=0.82,
             requires_manual_review=True,
             warnings=("table_structure_detected_manual_review",),
@@ -343,14 +823,58 @@ def detect_page_regions(
         drafts.append(RegionDraft(region=reg, body_components=(), diacritic_components=()))
         warnings.append("table_structure_detected_manual_review")
 
+        if enclosed_bodies:
+            cells = _extract_table_cells(
+                tbl,
+                enclosed_bodies,
+                enclosed_diacs,
+                label_map,
+                body_h_med,
+                config.reading_direction,
+                working_frame,
+            )
+            for cell_clip, cell_bodies, cell_diacs in cells:
+                c_box = _union_component_bboxes(cell_bodies + cell_diacs, working_frame)
+                cell_reg = _make_region(
+                    region_id=next_region_id("region"),
+                    page_index=page_index,
+                    region_class=RegionClass.MAIN_TEXT_BLOCK,
+                    stream=StreamKind.PRIMARY,
+                    direction=config.reading_direction,
+                    working_bbox=c_box,
+                    transform=transform,
+                    body_components=cell_bodies,
+                    diacritic_components=cell_diacs,
+                    parent_region_id=tbl_id,
+                    confidence=0.90,
+                    requires_manual_review=False,
+                )
+                drafts.append(
+                    RegionDraft(
+                        region=cell_reg,
+                        body_components=tuple(cell_bodies),
+                        diacritic_components=tuple(cell_diacs),
+                        clip_bbox=cell_clip,
+                        separator_bboxes=all_sep_boxes,
+                    )
+                )
+
     for img_comp in images:
         if img_comp.component_id in absorbed_ids:
             continue
         absorbed_bodies = [
-            c for c in bodies if c.component_id not in absorbed_ids and _centroid_inside(c, img_comp.bbox)
+            c
+            for c in bodies
+            if c.component_id not in absorbed_ids
+            and _centroid_inside(c, img_comp.bbox)
+            and _touches_component_pixels(c, img_comp, label_map, body_h_med)
         ]
         absorbed_diacs = [
-            c for c in diacritics if c.component_id not in absorbed_ids and _centroid_inside(c, img_comp.bbox)
+            c
+            for c in diacritics
+            if c.component_id not in absorbed_ids
+            and _centroid_inside(c, img_comp.bbox)
+            and _touches_component_pixels(c, img_comp, label_map, body_h_med)
         ]
         for c in absorbed_bodies + absorbed_diacs:
             absorbed_ids.add(c.component_id)
@@ -392,6 +916,20 @@ def detect_page_regions(
 
     rem_bodies = [c for c in bodies if c.component_id not in absorbed_ids]
     rem_diacs = [c for c in diacritics if c.component_id not in absorbed_ids]
+
+    fg_bool = label_map > 0
+    rem_bodies, rem_diacs, graphic_drafts = _filter_graphic_clusters_and_connectors(
+        rem_bodies,
+        rem_diacs,
+        fg_bool,
+        body_h_med,
+        page_shape,
+        config.reading_direction,
+        page_index,
+        transform,
+        next_region_id,
+    )
+    drafts.extend(graphic_drafts)
 
     if not rem_bodies:
         if rem_diacs:
@@ -456,7 +994,9 @@ def detect_page_regions(
                 )
             continue
 
-        x_cuts = _find_valid_column_gutters(z_bodies, label_map, page_shape, min_gutter)
+        zone_h_med = float(np.median([c.bbox.height for c in z_bodies]))
+        zone_min_gutter = max(min_gutter, int(round(0.95 * zone_h_med)))
+        x_cuts = _find_valid_column_gutters(z_bodies, label_map, page_shape, zone_min_gutter)
         strips = _partition_by_x_cuts(z_bodies, z_diacs, x_cuts)
         non_empty_strips = [(sb, sd) for sb, sd in strips if sb]
         if not non_empty_strips:
@@ -467,9 +1007,11 @@ def detect_page_regions(
         widest_idx = int(np.argmax([b.width * b.height for b in strip_boxes]))
         widest_box = strip_boxes[widest_idx]
 
-        # Classify outer narrow/short side notes as MARGINALIA
+        # Classify outer narrow/short side notes as MARGINALIA (excluding top-page header metadata)
+        zone_box = _union_component_bboxes(z_bodies, working_frame)
+        is_top_header_zone = zone_idx == 0 and zone_box.y_max <= 0.24 * page_h
         is_marginalia_strip: list[bool] = [False] * len(non_empty_strips)
-        if len(non_empty_strips) >= 2:
+        if len(non_empty_strips) >= 2 and not is_top_header_zone:
             for s_idx, box in enumerate(strip_boxes):
                 is_outer = s_idx == 0 or s_idx == (len(non_empty_strips) - 1)
                 if not is_outer or s_idx == widest_idx:
@@ -484,9 +1026,7 @@ def detect_page_regions(
         primary_strip_count = sum(1 for m in is_marginalia_strip if not m)
 
         # Check zone-level footnote status (below a lower separator or separated at bottom)
-        zone_box = _union_component_bboxes(z_bodies, working_frame)
         has_separator_above = any(sep.centroid_y < zone_box.y_min for sep in h_separators)
-        zone_h_med = float(np.median([c.bbox.height for c in z_bodies]))
         is_footnote_zone = (
             (zone_idx == n_zones - 1 and n_zones >= 2)
             and (
@@ -503,12 +1043,14 @@ def detect_page_regions(
                 reg_warns: tuple[str, ...] = ("marginalia_separated_from_primary_flow",)
                 warnings.append("marginalia_separated_from_primary_flow")
                 conf = 0.84
+                sub_strips = [(sb, sd)]
             elif is_footnote_zone and len(sb) >= 3:
                 reg_cls = RegionClass.FOOTNOTE
                 stream = StreamKind.FOOTNOTE
                 manual = False
                 reg_warns = ()
                 conf = 0.90
+                sub_strips = _recursive_xy_split_strip(sb, sd, label_map, page_shape) if len(sb) >= 4 else [(sb, sd)]
             elif (
                 len(non_empty_strips) == 1
                 and n_zones >= 2
@@ -523,6 +1065,7 @@ def detect_page_regions(
                 manual = False
                 reg_warns = ()
                 conf = 0.88
+                sub_strips = [(sb, sd)]
             elif (
                 len(non_empty_strips) == 1
                 and zone_idx == 0
@@ -535,40 +1078,89 @@ def detect_page_regions(
                 manual = False
                 reg_warns = ()
                 conf = 0.91
+                sub_strips = _recursive_xy_split_strip(sb, sd, label_map, page_shape) if len(sb) >= 4 else [(sb, sd)]
             elif primary_strip_count >= 2:
                 reg_cls = RegionClass.COLUMN
                 stream = StreamKind.PRIMARY
                 manual = False
                 reg_warns = ()
                 conf = 0.94
+                sub_strips = _recursive_xy_split_strip(sb, sd, label_map, page_shape) if len(sb) >= 4 else [(sb, sd)]
             else:
                 reg_cls = RegionClass.MAIN_TEXT_BLOCK
                 stream = StreamKind.PRIMARY
                 manual = False
                 reg_warns = ()
                 conf = 0.94
+                sub_strips = _recursive_xy_split_strip(sb, sd, label_map, page_shape) if len(sb) >= 4 else [(sb, sd)]
 
-            reg = _make_region(
-                region_id=next_region_id("region"),
-                page_index=page_index,
-                region_class=reg_cls,
-                stream=stream,
-                direction=config.reading_direction,
-                working_bbox=s_box,
-                transform=transform,
-                body_components=sb,
-                diacritic_components=sd,
-                confidence=conf,
-                requires_manual_review=manual,
-                warnings=reg_warns,
-            )
-            drafts.append(
-                RegionDraft(
-                    region=reg,
-                    body_components=tuple(sb),
-                    diacritic_components=tuple(sd),
+            for sub_b, sub_d in sub_strips:
+                sub_box = _union_component_bboxes(sub_b + sub_d, working_frame)
+                eff_cls = reg_cls
+                eff_stream = stream
+                eff_manual = manual
+                eff_warns = reg_warns
+                eff_conf = conf
+                emit_b: tuple[ConnectedComponent, ...] = tuple(sub_b)
+                emit_d: tuple[ConnectedComponent, ...] = tuple(sub_d)
+
+                if eff_stream != StreamKind.NON_TEXT:
+                    total_sub_area = sum(c.area for c in sub_b + sub_d)
+                    if (
+                        len(sub_b) <= 2
+                        and sub_box.height < 0.55 * body_h_med
+                        and sub_box.width < 0.85 * body_h_med
+                        and total_sub_area <= 0.45 * body_h_med * body_h_med
+                    ):
+                        eff_cls = RegionClass.SEPARATOR
+                        eff_stream = StreamKind.NON_TEXT
+                        eff_manual = False
+                        eff_warns = ()
+                        eff_conf = 0.88
+                        emit_b = ()
+                        emit_d = ()
+                    elif (
+                        len(sub_strips) >= 2
+                        and len(sub_b) <= 5
+                        and max(c.bbox.height for c in sub_b) >= 2.2 * body_h_med
+                        and _count_horizontal_line_bands(sub_b, label_map, page_shape) <= 1
+                        and any(
+                            other_b is not sub_b
+                            and len(other_b) >= 4
+                            and _count_horizontal_line_bands(other_b, label_map, page_shape) >= 2
+                            for other_b, _ in sub_strips
+                        )
+                    ):
+                        eff_cls = RegionClass.IMAGE
+                        eff_stream = StreamKind.NON_TEXT
+                        eff_manual = False
+                        eff_warns = ("non_text_image_region_detected",)
+                        eff_conf = 0.88
+                        emit_b = ()
+                        emit_d = ()
+
+                reg = _make_region(
+                    region_id=next_region_id("region"),
+                    page_index=page_index,
+                    region_class=eff_cls,
+                    stream=eff_stream,
+                    direction=config.reading_direction,
+                    working_bbox=sub_box,
+                    transform=transform,
+                    body_components=sub_b,
+                    diacritic_components=sub_d,
+                    confidence=eff_conf,
+                    requires_manual_review=eff_manual,
+                    warnings=eff_warns,
                 )
-            )
+                drafts.append(
+                    RegionDraft(
+                        region=reg,
+                        body_components=emit_b,
+                        diacritic_components=emit_d,
+                        separator_bboxes=all_sep_boxes if emit_b else (),
+                    )
+                )
 
     return tuple(drafts), tuple(dict.fromkeys(warnings))
 

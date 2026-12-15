@@ -172,6 +172,36 @@ def prepare_segmentation_workspace(
             policy_used = "internal_otsu"
             threshold_value = int(otsu_res.threshold)
             effective_polarity = config.polarity
+            # In AUTO mode on dark-ink pages, recover faint/thin small characters missed by global Otsu
+            # (e.g. colored/gray small text or fine diacritics alongside dark graphic headers).
+            if (
+                config.binarization_policy == BinarizationPolicyMode.AUTO
+                and config.polarity == BinaryPolarity.DARK_INK_ON_LIGHT
+                and not otsu_res.was_constant
+            ):
+                local_img = adaptive_threshold(
+                    gray_img,
+                    block_size=35,
+                    c_offset=55.0,
+                    method=AdaptiveMethod.MEAN,
+                    polarity=config.polarity,
+                )
+                local_fg = local_img.data == 0
+                local_ratio = float(np.count_nonzero(local_fg)) / float(max(1, local_fg.size))
+                if 0.0 < local_ratio <= 0.25:
+                    otsu_fg = segmentation_mask.data == 0
+                    merged_fg = otsu_fg | local_fg
+                    merged_bin = np.where(merged_fg, 0, 255).astype(np.uint8)
+                    segmentation_mask = PreprocessingImage(
+                        data=merged_bin,
+                        mode=ImageMode.BINARY,
+                        color_space="BINARY",
+                        polarity=config.polarity,
+                        source_file_name=otsu_res.image.source_file_name,
+                        source_sha256=otsu_res.image.source_sha256,
+                        page_index=otsu_res.image.page_index,
+                        warnings=otsu_res.image.warnings,
+                    )
         elif config.binarization_policy == BinarizationPolicyMode.ADAPTIVE:
             segmentation_mask = adaptive_threshold(
                 gray_img,

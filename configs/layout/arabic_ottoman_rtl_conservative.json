@@ -32,5 +32,7 @@
   "pad_bottom_px": 6,
   "pad_left_px": 8,
   "pad_right_px": 8,
+  "pad_y_body_scale": 0.14,
+  "pad_x_body_scale": 0.16,
   "detect_paragraphs": true
 }

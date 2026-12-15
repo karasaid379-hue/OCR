@@ -493,6 +493,8 @@ class LayoutConfig:
     pad_bottom_px: int = 4
     pad_left_px: int = 6
     pad_right_px: int = 6
+    pad_y_body_scale: float = 0.0
+    pad_x_body_scale: float = 0.0
     detect_paragraphs: bool = True
 
     def __post_init__(self) -> None:
@@ -554,6 +556,8 @@ class LayoutConfig:
         _require_int("pad_bottom_px", self.pad_bottom_px, min_value=0)
         _require_int("pad_left_px", self.pad_left_px, min_value=0)
         _require_int("pad_right_px", self.pad_right_px, min_value=0)
+        _require_float("pad_y_body_scale", self.pad_y_body_scale, min_value=0.0, max_value=1.0)
+        _require_float("pad_x_body_scale", self.pad_x_body_scale, min_value=0.0, max_value=1.5)
         _require_bool("detect_paragraphs", self.detect_paragraphs)
 
     @classmethod
