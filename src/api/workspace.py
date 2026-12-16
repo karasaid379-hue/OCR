@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import csv
 from dataclasses import replace
 from datetime import date, datetime, timezone
@@ -207,6 +208,8 @@ class MirasAppService:
 
         self.documents_state_path = (self.state_dir / "documents.json").resolve()
         self._documents: dict[str, dict[str, Any]] = {}
+        self._page_image_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
+        self._max_cached_page_images = 4
         self._load_documents_state()
 
     def shutdown(self) -> None:
@@ -651,6 +654,8 @@ class MirasAppService:
                 db.delete_document(doc_id)
             shutil.rmtree(self.uploads_dir / doc_id, ignore_errors=True)
             shutil.rmtree(self.derived_dir / doc_id, ignore_errors=True)
+            for key in [k for k in self._page_image_cache if k[0] == doc_id]:
+                self._page_image_cache.pop(key, None)
             self._documents.pop(doc_id, None)
             self._save_documents_state()
             return {"deleted": True, "document_id": doc_id}
@@ -717,15 +722,32 @@ class MirasAppService:
         y_max: int,
     ) -> bytes:
         """Return zoomed PNG bytes for an exact bounding box on the original page."""
+        cache_key = (document_id, page_id)
+        cached_arr: np.ndarray | None = None
+        orig_path: Path | None = None
         with self._lock:
             self._get_page_record(document_id, page_id)
-            pg_dir = self._page_derived_dir(document_id, page_id)
-            orig_path = _ensure_within(pg_dir, pg_dir / "original.png")
-            if not orig_path.is_file():
-                raise ApiNotFoundError(f"Page image not found for '{page_id}'.")
+            if cache_key in self._page_image_cache:
+                self._page_image_cache.move_to_end(cache_key)
+                cached_arr = self._page_image_cache[cache_key]
+            else:
+                pg_dir = self._page_derived_dir(document_id, page_id)
+                orig_path = _ensure_within(pg_dir, pg_dir / "original.png")
+                if not orig_path.is_file():
+                    raise ApiNotFoundError(f"Page image not found for '{page_id}'.")
+
+        if cached_arr is None:
+            assert orig_path is not None
             ingested = load_page(orig_path, page_index=0)
+            cached_arr = ingested.image
+            with self._lock:
+                self._page_image_cache[cache_key] = cached_arr
+                self._page_image_cache.move_to_end(cache_key)
+                while len(self._page_image_cache) > self._max_cached_page_images:
+                    self._page_image_cache.popitem(last=False)
+
         try:
-            return slice_line_crop_png_bytes(ingested.image, x_min, y_min, x_max, y_max)
+            return slice_line_crop_png_bytes(cached_arr, x_min, y_min, x_max, y_max)
         except Exception as exc:
             raise ApiValidationError(str(exc)) from exc
 

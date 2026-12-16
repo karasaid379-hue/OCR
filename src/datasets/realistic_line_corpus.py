@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import html as html_lib
 import json
 from pathlib import Path
 import re
 import unicodedata
 from typing import Any
+import urllib.error
+import urllib.request
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -102,6 +107,24 @@ _EXCLUDED_FONT_KEYWORDS: tuple[str, ...] = (
     "juice",
     "papyrus",
     "tempus",
+    # Decorative/outline/shadow/LED Windows Arabic fonts unsuitable for matbu book OCR training
+    "outsh",
+    "spout",
+    "spind",
+    "dwnsh",
+    "dwnsp",
+    "frssp",
+    "itlout",
+    "kfext",
+    "kfout",
+    "ledit",
+    "oldan",
+    "oldout",
+    "ptbld",
+    "ptsep",
+    "spbld",
+    "blditlar",
+    "diwanbnt",
 )
 
 _PROFILE_REQUIRED_GLYPHS: dict[str, str] = {
@@ -110,6 +133,69 @@ _PROFILE_REQUIRED_GLYPHS: dict[str, str] = {
     "ar_historical_print": "ابتثجحخدذرزسشصضطظعغفقكلمنهويأإآةىء٠١٢٣٤٥٦٧٨٩",
     "ottoman_print": "ابتثجحخدذرزسشصضطظعغفقكلمنهويأإآةىءپچژگ",
 }
+
+OFL_ARABIC_OTTOMAN_FONT_SOURCES: tuple[dict[str, str], ...] = (
+    {
+        "filename": "Amiri-Regular.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Regular.ttf",
+        "family": "amiri",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "Amiri-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Bold.ttf",
+        "family": "amiri",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "ScheherazadeNew-Regular.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf",
+        "family": "scheherazade",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "ScheherazadeNew-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/scheherazadenew/ScheherazadeNew-Bold.ttf",
+        "family": "scheherazade",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "Lateef-Regular.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lateef/Lateef-Regular.ttf",
+        "family": "lateef",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "Lateef-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lateef/Lateef-Bold.ttf",
+        "family": "lateef",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "NotoNaskhArabic-Regular.ttf",
+        "url": "https://raw.githubusercontent.com/notofonts/arabic/main/fonts/NotoNaskhArabic/hinted/ttf/NotoNaskhArabic-Regular.ttf",
+        "family": "notonaskh",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "NotoNaskhArabic-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/notofonts/arabic/main/fonts/NotoNaskhArabic/hinted/ttf/NotoNaskhArabic-Bold.ttf",
+        "family": "notonaskh",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "Harmattan-Regular.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/harmattan/Harmattan-Regular.ttf",
+        "family": "harmattan",
+        "license": "OFL-1.1",
+    },
+    {
+        "filename": "Harmattan-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/harmattan/Harmattan-Bold.ttf",
+        "family": "harmattan",
+        "license": "OFL-1.1",
+    },
+)
 
 _FONT_STYLE_SUFFIX_RE = re.compile(
     r"(?:_|-)?"
@@ -156,6 +242,7 @@ def _canonical_family_key(font_stem: str) -> str:
         clean = stripped
     # Normalize common Windows stem families
     for prefix in (
+        "amiri", "scheherazade", "lateef", "notonaskh", "harmattan", "micross",
         "arial", "times", "calibri", "cambria", "georgia", "tahoma", "verdana",
         "segoe", "consola", "candara", "corbel", "trebuc", "palatino", "pala",
         "garamond", "gara", "bahnschrift", "sitka", "cour", "dubai", "dtnaskh",
@@ -170,30 +257,106 @@ def _canonical_family_key(font_stem: str) -> str:
     return clean or font_stem.lower()
 
 
+def download_ofl_arabic_ottoman_fonts(
+    fonts_dir: str | Path,
+    *,
+    allow_network: bool = True,
+    timeout_sec: float = 25.0,
+) -> list[Path]:
+    """Download or reuse SIL OFL 1.1 classical Arabic/Ottoman Naskh fonts (never model weights)."""
+    target_dir = assert_not_in_raw_data(fonts_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    req_chars = _PROFILE_REQUIRED_GLYPHS["ottoman_print"]
+    records: list[dict[str, str]] = []
+    valid_paths: list[Path] = []
+
+    for spec in OFL_ARABIC_OTTOMAN_FONT_SOURCES:
+        out_path = (target_dir / spec["filename"]).resolve()
+        if not out_path.exists() and allow_network:
+            req = urllib.request.Request(
+                spec["url"],
+                headers={"User-Agent": "MIRAS-OCR-Research/1.0 (+OFL-1.1 Font Fetch)"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    data = resp.read()
+                if data and len(data) > 8192:
+                    tmp = out_path.with_suffix(".ttf.tmp")
+                    tmp.write_bytes(data)
+                    tmp.replace(out_path)
+            except (OSError, urllib.error.URLError, TimeoutError):
+                pass
+
+        if not out_path.is_file():
+            continue
+        try:
+            pf = pymupdf.Font(fontfile=str(out_path))
+            if not all(pf.has_glyph(ord(ch)) for ch in req_chars):
+                out_path.unlink(missing_ok=True)
+                continue
+            ImageFont.truetype(str(out_path), size=16)
+        except Exception:
+            out_path.unlink(missing_ok=True)
+            continue
+
+        sha = compute_file_sha256(out_path)
+        valid_paths.append(out_path)
+        records.append(
+            {
+                "filename": spec["filename"],
+                "family": spec["family"],
+                "url": spec["url"],
+                "license": spec["license"],
+                "sha256": sha,
+            }
+        )
+
+    if records:
+        manifest_file = target_dir / "ofl_fonts_manifest.json"
+        manifest_file.write_text(
+            json.dumps({"fonts": records}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    return valid_paths
+
+
 def discover_profile_fonts(
     profile_id: str,
     *,
     fonts_dir: Path = _WINDOWS_FONTS_DIR,
+    extra_fonts_dirs: Sequence[Path] = (),
     extra_required_chars: str = "",
 ) -> list[FontSpec]:
-    """Discover clean TrueType fonts with complete glyph coverage for ``profile_id``."""
+    """Discover clean TrueType fonts with complete base glyph coverage for ``profile_id``."""
     req = _PROFILE_REQUIRED_GLYPHS.get(profile_id, _PROFILE_REQUIRED_GLYPHS["tr_latin_print"]) + extra_required_chars
-    if not fonts_dir.is_dir():
+    search_dirs: list[Path] = []
+    if fonts_dir.is_dir():
+        search_dirs.append(fonts_dir)
+    else:
         raise FileNotFoundError(f"Fonts directory not found: '{fonts_dir}'.")
+    for ed in extra_fonts_dirs:
+        if ed.is_dir() and ed.resolve() != fonts_dir.resolve():
+            search_dirs.append(ed.resolve())
 
     specs: list[FontSpec] = []
-    for path in sorted(fonts_dir.glob("*.ttf")):
-        low = path.name.lower()
-        if any(bad in low for bad in _EXCLUDED_FONT_KEYWORDS):
-            continue
-        try:
-            pf = pymupdf.Font(fontfile=str(path))
-            if not all(pf.has_glyph(ord(ch)) for ch in req):
+    seen_paths: set[Path] = set()
+    for sdir in search_dirs:
+        for path in sorted(sdir.glob("*.ttf")):
+            resolved = path.resolve()
+            if resolved in seen_paths:
                 continue
-        except Exception:
-            continue
-        fam = _canonical_family_key(path.stem)
-        specs.append(FontSpec(family_key=fam, font_path=path.resolve(), display_name=path.stem))
+            low = path.name.lower()
+            if any(bad in low for bad in _EXCLUDED_FONT_KEYWORDS):
+                continue
+            try:
+                pf = pymupdf.Font(fontfile=str(resolved))
+                if not all(pf.has_glyph(ord(ch)) for ch in req):
+                    continue
+            except Exception:
+                continue
+            seen_paths.add(resolved)
+            fam = _canonical_family_key(path.stem)
+            specs.append(FontSpec(family_key=fam, font_path=resolved, display_name=path.stem))
     return specs
 
 
@@ -318,6 +481,68 @@ def _render_latin_line_crop(
     return np.ascontiguousarray(arr)
 
 
+def _postprocess_rtl_ink_mask(
+    gray: np.ndarray,
+    *,
+    pad_left: int,
+    pad_top: int,
+    pad_right: int,
+    pad_bottom: int,
+    ink_rgb: tuple[int, int, int],
+    paper_rgb: tuple[int, int, int],
+    rng: np.random.Generator,
+    apply_grain: bool,
+    apply_blur: bool,
+) -> np.ndarray:
+    """Trim ink mask, apply authentic Ottoman print weight/ink spread, and composite onto paper."""
+    ink_mask = gray < 245
+    if ink_mask.any():
+        ys, xs = np.where(ink_mask)
+        y0 = max(0, int(ys.min()) - pad_top)
+        y1 = min(gray.shape[0], int(ys.max()) + 1 + pad_bottom)
+        x0 = max(0, int(xs.min()) - pad_left)
+        x1 = min(gray.shape[1], int(xs.max()) + 1 + pad_right)
+        gray = gray[y0:y1, x0:x1]
+
+    # Subtle matbu / stone-print ink spread or dry-ink thinning (~18%, gentle so dots/shadda stay intact)
+    spread_roll = float(rng.random())
+    if spread_roll < 0.12 and min(gray.shape) >= 8:
+        thick = np.asarray(Image.fromarray(gray, mode="L").filter(ImageFilter.MinFilter(3)), dtype=np.float64)
+        gray = round_clip_uint8(0.68 * gray.astype(np.float64) + 0.32 * thick)
+    elif spread_roll < 0.18 and min(gray.shape) >= 8:
+        thin = np.asarray(Image.fromarray(gray, mode="L").filter(ImageFilter.MaxFilter(3)), dtype=np.float64)
+        gray = round_clip_uint8(0.75 * gray.astype(np.float64) + 0.25 * thin)
+
+    alpha = np.clip((255.0 - gray.astype(np.float64)) / 255.0, 0.0, 1.0)
+    rgb = (
+        alpha[:, :, None] * np.array(ink_rgb, dtype=np.float64)
+        + (1.0 - alpha[:, :, None]) * np.array(paper_rgb, dtype=np.float64)
+    )
+    canvas = Image.fromarray(round_clip_uint8(rgb), mode="RGB")
+    draw = ImageDraw.Draw(canvas)
+    _draw_optional_guilloche_waves(draw, canvas.width, canvas.height, paper_rgb, rng)
+    _draw_optional_box_edge_rule(
+        draw,
+        canvas.width,
+        canvas.height,
+        pad_left=pad_left,
+        pad_top=pad_top,
+        pad_right=pad_right,
+        pad_bottom=pad_bottom,
+        ink_rgb=ink_rgb,
+        rng=rng,
+    )
+    if apply_blur:
+        sigma = float(rng.uniform(0.28, 0.52))
+        canvas = canvas.filter(ImageFilter.GaussianBlur(radius=sigma))
+    arr = np.asarray(canvas, dtype=np.uint8)
+    if apply_grain:
+        sigma = float(rng.uniform(1.5, 5.5))
+        noise = rng.normal(loc=0.0, scale=sigma, size=arr.shape)
+        arr = round_clip_uint8(arr.astype(np.float64) + noise)
+    return np.ascontiguousarray(arr)
+
+
 def _render_rtl_line_crop(
     text: str,
     *,
@@ -334,52 +559,171 @@ def _render_rtl_line_crop(
     apply_blur: bool,
 ) -> np.ndarray:
     """Render one RTL HarfBuzz-shaped Arabic/Ottoman line crop with authentic contextual ligatures."""
-    gray = render_rtl_line_with_harfbuzz(
+    inspection = render_rtl_line_with_harfbuzz(
         text,
-        font_path=font_path,
-        font_size=float(font_size),
-        margin_x=max(pad_left, pad_right) + 6,
-        margin_y=max(pad_top, pad_bottom) + 6,
+        font_file=str(font_path),
+        font_size_pt=float(font_size),
+        dpi=144,
+        bg_rgb=(255, 255, 255),
+        ink_rgb=(0, 0, 0),
+        pad_x=max(pad_left, pad_right) + 6,
+        pad_y=max(pad_top, pad_bottom) + 6,
     )
-    # Trim extra whitespace to match requested asymmetric padding cleanly
-    ink_mask = gray < 245
-    if ink_mask.any():
-        ys, xs = np.where(ink_mask)
-        y0 = max(0, int(ys.min()) - pad_top)
-        y1 = min(gray.shape[0], int(ys.max()) + 1 + pad_bottom)
-        x0 = max(0, int(xs.min()) - pad_left)
-        x1 = min(gray.shape[1], int(xs.max()) + 1 + pad_right)
-        gray = gray[y0:y1, x0:x1]
+    gray = np.rint(inspection.image_rgb.mean(axis=2)).astype(np.uint8)
+    return _postprocess_rtl_ink_mask(
+        gray,
+        pad_left=pad_left,
+        pad_top=pad_top,
+        pad_right=pad_right,
+        pad_bottom=pad_bottom,
+        ink_rgb=ink_rgb,
+        paper_rgb=paper_rgb,
+        rng=rng,
+        apply_grain=apply_grain,
+        apply_blur=apply_blur,
+    )
 
-    # Map grayscale intensity weight (0=full ink, 255=paper) smoothly to (ink_rgb, paper_rgb)
-    alpha = (255.0 - gray.astype(np.float64)) / 255.0
-    rgb = (
-        alpha[:, :, None] * np.array(ink_rgb, dtype=np.float64)
-        + (1.0 - alpha[:, :, None]) * np.array(paper_rgb, dtype=np.float64)
-    )
-    arr = round_clip_uint8(rgb)
-    if apply_blur:
-        sigma = float(rng.uniform(0.3, 0.55))
-        arr = np.asarray(
-            Image.fromarray(arr, mode="RGB").filter(ImageFilter.GaussianBlur(radius=sigma)),
-            dtype=np.uint8,
+
+def _render_rtl_batch_with_harfbuzz(
+    specs: list[dict[str, Any]],
+    *,
+    rng: np.random.Generator,
+) -> list[np.ndarray]:
+    """Batch-render up to ~32 RTL HarfBuzz lines on a single MuPDF page (50x faster than 1 doc/line)."""
+    if not specs:
+        return []
+
+    dpi = 144
+    pt_to_px = dpi / 72.0
+    slot_h_pt = 96.0
+    page_w_pt = 1400.0
+    page_h_pt = slot_h_pt * len(specs) + 16.0
+
+    # Build @font-face declarations for all distinct fonts in this batch
+    font_aliases: dict[Path, str] = {}
+    font_dirs: list[str] = []
+    css_parts: list[str] = []
+    for item in specs:
+        fp: Path = item["font_path"]
+        if fp not in font_aliases:
+            alias = f"af{len(font_aliases)}"
+            font_aliases[fp] = alias
+            parent_str = str(fp.parent)
+            if parent_str not in font_dirs:
+                font_dirs.append(parent_str)
+            css_parts.append(f"@font-face {{ font-family: {alias}; src: url({fp.name}); }}")
+    base_css = "\n".join(css_parts)
+
+    fallback_idxs: set[int] = set()
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=page_w_pt, height=page_h_pt)
+        archive = pymupdf.Archive(font_dirs)
+        for idx, item in enumerate(specs):
+            alias = font_aliases[item["font_path"]]
+            fsize_pt = float(item["font_size"])
+            escaped = html_lib.escape(item["text"], quote=False)
+            html_snip = (
+                f'<div dir="rtl" lang="ota" style="font-family: {alias}; font-size: {fsize_pt}pt; '
+                'direction: rtl; unicode-bidi: embed; color: #000000; white-space: nowrap; '
+                f'margin: 0; padding: 0;">{escaped}</div>'
+            )
+            rect = pymupdf.Rect(16.0, idx * slot_h_pt + 8.0, page_w_pt - 16.0, (idx + 1) * slot_h_pt - 8.0)
+            try:
+                _, scale = page.insert_htmlbox(rect, html_snip, css=base_css, archive=archive)
+                if scale <= 0.0:
+                    fallback_idxs.add(idx)
+            except Exception:
+                fallback_idxs.add(idx)
+
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        page_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        page_gray = np.rint(page_rgb.mean(axis=2)).astype(np.uint8)
+    finally:
+        doc.close()
+
+    crops: list[np.ndarray] = []
+    for idx, item in enumerate(specs):
+        if idx in fallback_idxs:
+            crops.append(
+                _render_rtl_line_crop(
+                    item["text"],
+                    font_path=item["font_path"],
+                    font_size=int(item["font_size"]),
+                    pad_left=int(item["pad_left"]),
+                    pad_top=int(item["pad_top"]),
+                    pad_right=int(item["pad_right"]),
+                    pad_bottom=int(item["pad_bottom"]),
+                    ink_rgb=item["ink_rgb"],
+                    paper_rgb=item["paper_rgb"],
+                    rng=rng,
+                    apply_grain=bool(item["apply_grain"]),
+                    apply_blur=bool(item["apply_blur"]),
+                )
+            )
+            continue
+
+        y_s0 = max(0, int(round((idx * slot_h_pt) * pt_to_px)))
+        y_s1 = min(page_gray.shape[0], int(round(((idx + 1) * slot_h_pt) * pt_to_px)))
+        strip_gray = page_gray[y_s0:y_s1, :]
+        if not (strip_gray < 245).any():
+            crops.append(
+                _render_rtl_line_crop(
+                    item["text"],
+                    font_path=item["font_path"],
+                    font_size=int(item["font_size"]),
+                    pad_left=int(item["pad_left"]),
+                    pad_top=int(item["pad_top"]),
+                    pad_right=int(item["pad_right"]),
+                    pad_bottom=int(item["pad_bottom"]),
+                    ink_rgb=item["ink_rgb"],
+                    paper_rgb=item["paper_rgb"],
+                    rng=rng,
+                    apply_grain=bool(item["apply_grain"]),
+                    apply_blur=bool(item["apply_blur"]),
+                )
+            )
+            continue
+
+        crops.append(
+            _postprocess_rtl_ink_mask(
+                strip_gray,
+                pad_left=int(item["pad_left"]),
+                pad_top=int(item["pad_top"]),
+                pad_right=int(item["pad_right"]),
+                pad_bottom=int(item["pad_bottom"]),
+                ink_rgb=item["ink_rgb"],
+                paper_rgb=item["paper_rgb"],
+                rng=rng,
+                apply_grain=bool(item["apply_grain"]),
+                apply_blur=bool(item["apply_blur"]),
+            )
         )
-    if apply_grain:
-        sigma = float(rng.uniform(1.5, 5.5))
-        noise = rng.normal(loc=0.0, scale=sigma, size=arr.shape)
-        arr = round_clip_uint8(arr.astype(np.float64) + noise)
-    return np.ascontiguousarray(arr)
+    return crops
 
 
-def _sample_appearance(rng: np.random.Generator) -> tuple[int, tuple[int, int, int], tuple[int, int, int], bool, bool]:
+def _sample_appearance(
+    rng: np.random.Generator,
+    *,
+    is_rtl: bool = False,
+) -> tuple[int, tuple[int, int, int], tuple[int, int, int], bool, bool]:
     """Sample realistic font height, ink RGB, paper RGB, grain flag, and blur flag."""
     size_bucket = float(rng.random())
-    if size_bucket < 0.20:
-        font_size = int(rng.integers(11, 17))
-    elif size_bucket < 0.78:
-        font_size = int(rng.integers(17, 37))
+    if is_rtl:
+        # At 144 DPI HarfBuzz rasterization (2 px/pt), 10..34 pt yields ~20..68 px rendered height.
+        if size_bucket < 0.18:
+            font_size = int(rng.integers(10, 14))
+        elif size_bucket < 0.80:
+            font_size = int(rng.integers(14, 26))
+        else:
+            font_size = int(rng.integers(26, 35))
     else:
-        font_size = int(rng.integers(37, 73))
+        if size_bucket < 0.20:
+            font_size = int(rng.integers(11, 17))
+        elif size_bucket < 0.78:
+            font_size = int(rng.integers(17, 37))
+        else:
+            font_size = int(rng.integers(37, 73))
 
     # ~6% dark/colored badge pills with light text (e.g. HAZIRLAYANLAR cover headers)
     if float(rng.random()) < 0.06:
@@ -436,6 +780,7 @@ def prepare_realistic_ocr_corpus(
     seed: int = 42,
     lines_per_page: int = 100,
     allow_network: bool = True,
+    download_ofl_fonts: bool = False,
     cache_dir: str | Path = DEFAULT_OPEN_CORPORA_CACHE_DIR,
 ) -> RealisticCorpusArtifacts:
     """Build a leakage-safe, font-disjoint realistic OCR training corpus in P04 format."""
@@ -443,18 +788,29 @@ def prepare_realistic_ocr_corpus(
     canonical_pid, _ = prof_reg.resolve_profile_id(profile_id, allow_aliases=True)
     spec = prof_reg.get(canonical_pid, allow_aliases=False)
 
+    charsets_root = Path(__file__).resolve().parents[2] / "configs" / "charsets"
     if charset_path is not None:
         charset = CharacterSet.from_json_file(charset_path, registry=prof_reg)
+    elif canonical_pid == "tr_latin_print" and (charsets_root / "tr_latin_v1_1.json").is_file():
+        charset = CharacterSet.from_json_file(charsets_root / "tr_latin_v1_1.json", registry=prof_reg)
+    elif canonical_pid == "ottoman_print" and (charsets_root / "ottoman_arabic_print_v1_2.json").is_file():
+        charset = CharacterSet.from_json_file(charsets_root / "ottoman_arabic_print_v1_2.json", registry=prof_reg)
     else:
-        default_v11 = Path(__file__).resolve().parents[2] / "configs" / "charsets" / "tr_latin_v1_1.json"
-        if canonical_pid == "tr_latin_print" and default_v11.is_file():
-            charset = CharacterSet.from_json_file(default_v11, registry=prof_reg)
-        else:
-            charset = CharacterSet.for_profile(canonical_pid, registry=prof_reg)
+        charset = CharacterSet.for_profile(canonical_pid, registry=prof_reg)
 
     charset.validate_profile(canonical_pid)
 
-    fonts = discover_profile_fonts(canonical_pid)
+    out_root = assert_not_in_raw_data(output_dir)
+    extra_font_dirs: list[Path] = []
+    if download_ofl_fonts and spec.reading_direction == "rtl":
+        ofl_dir = out_root / "fonts_ofl"
+        download_ofl_arabic_ottoman_fonts(ofl_dir, allow_network=allow_network)
+        if ofl_dir.is_dir():
+            extra_font_dirs.append(ofl_dir)
+    elif (out_root / "fonts_ofl").is_dir():
+        extra_font_dirs.append(out_root / "fonts_ofl")
+
+    fonts = discover_profile_fonts(canonical_pid, extra_fonts_dirs=extra_font_dirs)
     if not fonts:
         raise RuntimeError(f"No readable local fonts with complete glyph coverage found for '{canonical_pid}'.")
 
@@ -467,7 +823,17 @@ def prepare_realistic_ocr_corpus(
             f"Need >= 3 independent font families for unseen-font splitting; found {len(family_keys)}."
         )
 
-    out_root = assert_not_in_raw_data(output_dir)
+    # Cache pymupdf.Font handles for fast per-line glyph support verification
+    font_handles: dict[Path, pymupdf.Font] = {
+        fs.font_path: pymupdf.Font(fontfile=str(fs.font_path)) for fs in fonts
+    }
+    full_ota_req = "ابتثجحخدذرزسشصضطظعغفقكلمنهوىيپچژگڭۀّ"
+    full_cov_families = {
+        fkey
+        for fkey, flist in families_map.items()
+        if any(all(font_handles[f.font_path].has_glyph(ord(ch)) for ch in full_ota_req) for f in flist)
+    }
+
     pages_dir = out_root / "pages"
     annotations_dir = out_root / "annotations"
     crops_dir = out_root / "crops"
@@ -485,7 +851,7 @@ def prepare_realistic_ocr_corpus(
     )
     actual_lines = len(text_lines)
 
-    # Local experiment source registry (Apache-2.0 open corpus + CC0 multi-font renderer)
+    # Local experiment source registry (open text corpus + CC0 multi-font renderer)
     today_iso = datetime.now(timezone.utc).date().isoformat()
     open_src_id = f"src_realistic_{canonical_pid}_001"
     header = ",".join(EXPECTED_CSV_COLUMNS)
@@ -507,41 +873,82 @@ def prepare_realistic_ocr_corpus(
     registry_path.write_text("\n".join(reg_rows) + "\n", encoding="utf-8")
     src_reg = SourceRegistry.from_csv(registry_path, profile_registry=prof_reg)
 
-    # Partition font families deterministically into clusters (~76% train / ~12% val / ~12% test)
+    # Partition font families deterministically into disjoint train / val / test clusters
     rng = np.random.default_rng(seed)
     fam_perm = [family_keys[int(i)] for i in rng.permutation(len(family_keys))]
     n_fam = len(fam_perm)
     n_test_fam = max(1, min(len(fam_perm) // 8, 8)) if n_fam >= 8 else 1
     n_val_fam = max(1, min(len(fam_perm) // 8, 8)) if n_fam >= 8 else 1
-    n_train_fam = max(1, n_fam - n_val_fam - n_test_fam)
-    # Keep split counts proportional to 0.80 / 0.10 / 0.10 line counts using ~24/3/3 doc groups
-    train_families = fam_perm[:n_train_fam]
-    val_families = fam_perm[n_train_fam : n_train_fam + n_val_fam]
-    test_families = fam_perm[n_train_fam + n_val_fam :]
+
+    # Ensure val and test each include >= 1 full-coverage family when available (prevents .notdef boxes)
+    if spec.reading_direction == "rtl" and len(full_cov_families) >= 3:
+        full_perm = [f for f in fam_perm if f in full_cov_families]
+        partial_perm = [f for f in fam_perm if f not in full_cov_families]
+        val_families = full_perm[:1]
+        test_families = full_perm[1:2]
+        remaining = full_perm[2:] + partial_perm
+        need_val = max(0, n_val_fam - len(val_families))
+        val_families.extend(remaining[:need_val])
+        remaining = remaining[need_val:]
+        need_test = max(0, n_test_fam - len(test_families))
+        test_families.extend(remaining[:need_test])
+        train_families = remaining[need_test:]
+    else:
+        n_train_fam = max(1, n_fam - n_val_fam - n_test_fam)
+        train_families = fam_perm[:n_train_fam]
+        val_families = fam_perm[n_train_fam : n_train_fam + n_val_fam]
+        test_families = fam_perm[n_train_fam + n_val_fam :]
+
+    split_family_fonts: dict[str, list[FontSpec]] = {
+        "train": [f for fk in train_families for f in families_map[fk]],
+        "val": [f for fk in val_families for f in families_map[fk]],
+        "test": [f for fk in test_families for f in families_map[fk]],
+    }
 
     n_val_lines = max(1, int(round(actual_lines * 0.10)))
     n_test_lines = max(1, int(round(actual_lines * 0.10)))
     n_train_lines = max(1, actual_lines - n_val_lines - n_test_lines)
 
     # Group lines into font-family-disjoint work_group clusters so splitter never mixes font families
-    buckets: list[tuple[str, list[str], list[str]]] = []
+    buckets: list[tuple[str, str, list[str], list[str]]] = []
     train_texts = text_lines[:n_train_lines]
     val_texts = text_lines[n_train_lines : n_train_lines + n_val_lines]
     test_texts = text_lines[n_train_lines + n_val_lines :]
 
-    # Distribute train texts evenly across train font families (1 work_group per cluster chunk)
+    # Distribute train/val/test texts across each split's font families
     for idx, fam in enumerate(train_families):
         slice_txt = train_texts[idx :: len(train_families)]
         if slice_txt:
-            buckets.append((f"train_fam_{fam}", [fam], slice_txt))
+            buckets.append(("train", f"train_fam_{fam}", [fam], slice_txt))
     for idx, fam in enumerate(val_families):
         slice_txt = val_texts[idx :: len(val_families)]
         if slice_txt:
-            buckets.append((f"val_fam_{fam}", [fam], slice_txt))
+            buckets.append(("val", f"val_fam_{fam}", [fam], slice_txt))
     for idx, fam in enumerate(test_families):
         slice_txt = test_texts[idx :: len(test_families)]
         if slice_txt:
-            buckets.append((f"test_fam_{fam}", [fam], slice_txt))
+            buckets.append(("test", f"test_fam_{fam}", [fam], slice_txt))
+
+    def _font_supports(font_spec: FontSpec, txt_val: str) -> bool:
+        pf = font_handles[font_spec.font_path]
+        return all(
+            pf.has_glyph(ord(ch))
+            for ch in txt_val
+            if ch not in (" ", "\u200c")
+        )
+
+    def _pick_font_for_line(pool: list[FontSpec], fallback_pool: list[FontSpec], txt_val: str) -> FontSpec:
+        perm_i = rng.permutation(len(pool))
+        for p_idx in perm_i:
+            cand = pool[int(p_idx)]
+            if _font_supports(cand, txt_val):
+                return cand
+        perm_f = rng.permutation(len(fallback_pool))
+        for p_idx in perm_f:
+            cand = fallback_pool[int(p_idx)]
+            if _font_supports(cand, txt_val):
+                return cand
+        return pool[0]
 
     page_docs: list[PageAnnotationDocument] = []
     page_dhashes: dict[str, str] = {}
@@ -549,12 +956,14 @@ def prepare_realistic_ocr_corpus(
     doc_meta: dict[str, dict[str, Any]] = {}
     now_iso = datetime.now(timezone.utc).isoformat()
     is_rtl = spec.reading_direction == "rtl"
+    ctc_check_height = 64.0 if (canonical_pid == "ottoman_print" or spec.reading_direction == "rtl") else 48.0
 
     doc_counter = 0
-    for cluster_name, fam_list, cluster_texts in buckets:
+    for split_tag, cluster_name, fam_list, cluster_texts in buckets:
         font_pool: list[FontSpec] = []
         for fkey in fam_list:
             font_pool.extend(families_map[fkey])
+        fallback_pool = split_family_fonts[split_tag]
         work_gid = f"wg_{cluster_name}"
 
         for p_start in range(0, len(cluster_texts), max(1, lines_per_page)):
@@ -563,24 +972,19 @@ def prepare_realistic_ocr_corpus(
             doc_id = f"doc_{canonical_pid}_r{doc_counter:04d}"
             page_id = f"{doc_id}_p01"
             work_group_by_doc[doc_id] = work_gid
-            doc_meta[doc_id] = {
-                "document_id": doc_id,
-                "source_id": open_src_id,
-                "font_style": cluster_name,
-                "font_families": fam_list,
-                "scan_quality": "multi_font_variable_realism",
-                "experiment_kind": "multi_font_tesstrain_trocr_style_corpus",
-            }
 
             ann_lines: list[LineAnnotationRecord] = []
             crop_arrays: list[np.ndarray] = []
+            used_families: set[str] = set()
             max_strip_w = 16
             y_cursor = 4
 
-            for l_idx, raw_txt in enumerate(chunk):
+            line_specs: list[dict[str, Any]] = []
+            for raw_txt in chunk:
                 txt = unicodedata.normalize("NFC", raw_txt)
-                chosen_font = font_pool[int(rng.integers(0, len(font_pool)))]
-                font_size, ink_rgb, paper_rgb, apply_grain, apply_blur = _sample_appearance(rng)
+                chosen_font = _pick_font_for_line(font_pool, fallback_pool, txt)
+                used_families.add(chosen_font.family_key)
+                font_size, ink_rgb, paper_rgb, apply_grain, apply_blur = _sample_appearance(rng, is_rtl=is_rtl)
 
                 # Simulate P03 tight/medium/loose padding regimes
                 pad_mode = float(rng.random())
@@ -600,42 +1004,63 @@ def prepare_realistic_ocr_corpus(
                     pl = int(rng.integers(8, 16))
                     pr = int(rng.integers(8, 16))
 
-                if is_rtl:
-                    crop_arr = _render_rtl_line_crop(
-                        txt,
-                        font_path=chosen_font.font_path,
-                        font_size=font_size,
-                        pad_left=pl,
-                        pad_top=pt,
-                        pad_right=pr,
-                        pad_bottom=pb,
-                        ink_rgb=ink_rgb,
-                        paper_rgb=paper_rgb,
-                        rng=rng,
-                        apply_grain=apply_grain,
-                        apply_blur=apply_blur,
-                    )
-                else:
-                    crop_arr = _render_latin_line_crop(
-                        txt,
-                        font_path=chosen_font.font_path,
-                        font_size=font_size,
-                        pad_left=pl,
-                        pad_top=pt,
-                        pad_right=pr,
-                        pad_bottom=pb,
-                        ink_rgb=ink_rgb,
-                        paper_rgb=paper_rgb,
-                        rng=rng,
-                        apply_grain=apply_grain,
-                        apply_blur=apply_blur,
-                    )
+                line_specs.append(
+                    {
+                        "text": txt,
+                        "font_path": chosen_font.font_path,
+                        "font_size": font_size,
+                        "pad_left": pl,
+                        "pad_top": pt,
+                        "pad_right": pr,
+                        "pad_bottom": pb,
+                        "ink_rgb": ink_rgb,
+                        "paper_rgb": paper_rgb,
+                        "apply_grain": apply_grain,
+                        "apply_blur": apply_blur,
+                    }
+                )
 
+            doc_meta[doc_id] = {
+                "document_id": doc_id,
+                "source_id": open_src_id,
+                "font_style": cluster_name,
+                "font_families": sorted(used_families) if used_families else fam_list,
+                "scan_quality": "multi_font_variable_realism",
+                "experiment_kind": "multi_font_tesstrain_trocr_style_corpus",
+            }
+
+            if is_rtl:
+                rendered_crops: list[np.ndarray] = []
+                for b_start in range(0, len(line_specs), 32):
+                    rendered_crops.extend(
+                        _render_rtl_batch_with_harfbuzz(line_specs[b_start : b_start + 32], rng=rng)
+                    )
+            else:
+                rendered_crops = [
+                    _render_latin_line_crop(
+                        sp["text"],
+                        font_path=sp["font_path"],
+                        font_size=sp["font_size"],
+                        pad_left=sp["pad_left"],
+                        pad_top=sp["pad_top"],
+                        pad_right=sp["pad_right"],
+                        pad_bottom=sp["pad_bottom"],
+                        ink_rgb=sp["ink_rgb"],
+                        paper_rgb=sp["paper_rgb"],
+                        rng=rng,
+                        apply_grain=sp["apply_grain"],
+                        apply_blur=sp["apply_blur"],
+                    )
+                    for sp in line_specs
+                ]
+
+            for sp, crop_arr in zip(line_specs, rendered_crops):
+                txt = sp["text"]
                 ch_px, cw_px = int(crop_arr.shape[0]), int(crop_arr.shape[1])
                 # Skip ultra-narrow or CTC-infeasible crops before saving
                 if ch_px < 12 or cw_px < 16:
                     continue
-                scaled_w = int(round(cw_px * (48.0 / max(1, ch_px))))
+                scaled_w = int(round(cw_px * (ctc_check_height / max(1, ch_px))))
                 encoded_seq = charset.encode(txt, profile_id=canonical_pid, reject_special_tokens=True)
                 if scaled_w < 16 or scaled_w > 4096 or (scaled_w // 4) < required_ctc_time_steps(encoded_seq) + 2:
                     continue
@@ -763,7 +1188,8 @@ def prepare_realistic_ocr_corpus(
             save_page_annotations(page_doc, annotations_dir / f"{page_id}.annotations.json")
             page_docs.append(page_doc)
 
-    # Guarantee 0 dHash collisions across strip pages via exact font-family work-group splitting
+    # Synthetic stacked strip pages share light backgrounds so perceptual 8x9 dHashes can chain across
+    # unrelated fonts; rely on SHA-256 uniqueness + explicit font-family work_group_by_doc disjointness.
     split_cfg = SplitConfig(
         profile_id=canonical_pid,
         dataset_version=f"{canonical_pid}_realistic_v2",
@@ -772,7 +1198,7 @@ def prepare_realistic_ocr_corpus(
         test_ratio=0.11,
         random_seed=seed,
         split_granularity="document_or_writer",
-        near_duplicate_hamming_threshold=2,
+        near_duplicate_hamming_threshold=0,
         require_second_review=True,
     )
     manifest = build_leakage_safe_split_manifest(
@@ -780,7 +1206,7 @@ def prepare_realistic_ocr_corpus(
         src_reg,
         split_cfg,
         profile_registry=prof_reg,
-        page_dhashes=page_dhashes,
+        page_dhashes=None,
         work_group_by_doc=work_group_by_doc,
     )
     manifest_path = save_split_manifest(

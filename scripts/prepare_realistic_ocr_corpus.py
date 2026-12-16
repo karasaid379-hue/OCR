@@ -64,7 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--charset-path", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/p13_tr_latin_v2_corpus"))
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--offline-only", action="store_true", help="Skip langdata_lstm network fetch.")
+    parser.add_argument("--offline-only", action="store_true", help="Skip network text fetch.")
+    parser.add_argument("--download-ofl-fonts", action="store_true", help="Fetch SIL OFL Arabic/Ottoman Naskh TTFs.")
     parser.add_argument("--self-test", action="store_true", help="Run built-in self-test.")
     args = parser.parse_args(argv)
 
@@ -79,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         lines_per_page=args.lines_per_page,
         allow_network=not args.offline_only,
+        download_ofl_fonts=bool(args.download_ofl_fonts),
     )
     print(
         f"[DONE] Corpus ready for '{args.profile}' | lines={art.line_count} | "

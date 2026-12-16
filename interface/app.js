@@ -324,6 +324,27 @@
     return "conf-low";
   }
 
+  function looksLikeScriptMismatchRtl(line) {
+    if (!line || line.reading_direction !== "rtl") return false;
+    if (state.extractionMethod === "native_pdf_text") return false;
+    if (line.review_status === "corrected") return false;
+    const raw = String(line.text_raw || "").replace(/\s+/g, "");
+    if (!raw) return false;
+    const conf = typeof line.confidence === "number" ? line.confidence : 1.0;
+    let arabicLetters = 0;
+    let numericOrSymbol = 0;
+    for (const ch of raw) {
+      if (/[\u0621-\u064A\u0671-\u06D3\u06EE-\u06FF\u067E\u0686\u0698\u06AF\u06AD\u06C0\u06C1\u06BE\u06CC\u06A9]/.test(ch)) {
+        arabicLetters += 1;
+      } else if (/[0-9\u0660-\u0669\u06F0-\u06F9\[\]\(\)\/\-–—_:]/.test(ch)) {
+        numericOrSymbol += 1;
+      }
+    }
+    const arabRatio = arabicLetters / raw.length;
+    const symRatio = numericOrSymbol / raw.length;
+    return (conf < 0.75 && symRatio >= 0.35) || (conf < 0.80 && arabRatio < 0.45);
+  }
+
   function renderMetrics() {
     const count = state.lines.length;
     $("line-count-pill").textContent = `${count} Satır Okundu`;
@@ -411,6 +432,9 @@
 
       const dirClass = ln.reading_direction === "rtl" ? "text-rtl" : "text-ltr";
       const isEditing = state.editingLineId === ln.line_id;
+      const scriptMismatchBadge = looksLikeScriptMismatchRtl(ln)
+        ? `<span class="pill conf-mid" title="Bu satır seçili Arap/Osmanlı alfabesi dışında (ör. Latin) olabilir.">Farklı alfabe olabilir (Latin?)</span>`
+        : "";
       const cropSrc = ln.bbox && doc && pg
         ? `/api/documents/${encodeURIComponent(doc.document_id)}/pages/${encodeURIComponent(pg.page_id)}/crop.png?x_min=${ln.bbox.x_min}&y_min=${ln.bbox.y_min}&x_max=${ln.bbox.x_max}&y_max=${ln.bbox.y_max}`
         : "";
@@ -420,6 +444,7 @@
           <div class="line-meta-left">
             <span class="line-num">${ln.reading_order + 1}. Satır</span>
             ${confBadge}
+            ${scriptMismatchBadge}
           </div>
           <button type="button" class="btn btn-ghost btn-sm toggle-edit-btn">${isEditing ? "Kapat" : "Düzenle"}</button>
         </div>
@@ -437,6 +462,15 @@
             <button type="button" class="btn btn-secondary btn-sm cancel-line-btn">İptal</button>
           </div>
         `;
+        const cropImg = editBox.querySelector(".crop-preview");
+        if (cropImg) {
+          cropImg.addEventListener("error", () => {
+            if (!cropImg.dataset.retried) {
+              cropImg.dataset.retried = "1";
+              cropImg.src = `${cropSrc}&_retry=${Date.now()}`;
+            }
+          });
+        }
         editBox.addEventListener("click", (e) => e.stopPropagation());
         editBox.querySelector(".cancel-line-btn").addEventListener("click", () => {
           state.editingLineId = null;
