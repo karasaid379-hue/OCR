@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://miras-ocr.local/schemas/p14_system_benchmark_v1.schema.json",
+  "title": "MIRAS OCR System Verification & Benchmark (p14_system_benchmark_v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "created_at_utc",
+    "environment",
+    "data_scope_notice",
+    "verification",
+    "accuracy_reports",
+    "ablation_runs",
+    "cross_profile_comparisons",
+    "line_latency",
+    "page_pipeline",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": { "const": "p14_system_benchmark_v1" },
+    "created_at_utc": { "type": "string", "minLength": 1 },
+    "environment": { "type": "object" },
+    "data_scope_notice": { "type": "string", "minLength": 1 },
+    "verification": { "type": "object" },
+    "accuracy_reports": { "type": "array", "items": { "$ref": "#/$defs/accuracy_report" } },
+    "ablation_runs": { "type": "array", "items": { "$ref": "#/$defs/ablation_run" } },
+    "cross_profile_comparisons": { "type": "array", "items": { "$ref": "#/$defs/comparison" } },
+    "line_latency": { "type": "array", "items": { "$ref": "#/$defs/line_latency" } },
+    "page_pipeline": { "type": "array", "items": { "$ref": "#/$defs/page_pipeline" } },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "accuracy_report": {
+      "type": "object",
+      "required": [
+        "report_path", "profile_id", "split_name", "data_scope", "is_real_archival_evaluation",
+        "line_count", "micro_cer", "micro_wer", "macro_cer", "macro_wer",
+        "exact_line_match_rate", "model_version", "charset_version", "dataset_version"
+      ]
+    },
+    "ablation_run": {
+      "type": "object",
+      "required": [
+        "run_path", "profile_id", "run_name", "preprocessing_recipe",
+        "use_augmentation", "augmentation_policy_id", "best_val_cer", "best_val_wer", "epochs_completed"
+      ]
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["comparison_id", "profile_a", "profile_b", "micro_cer_a", "micro_cer_b", "delta_cer_b_minus_a", "caveat"]
+    },
+    "line_latency": {
+      "type": "object",
+      "required": [
+        "profile_id", "device", "status", "weights_source", "repeats",
+        "batch1_median_ms", "batch1_p95_ms", "lines_per_sec_batch1", "lines_per_sec_batch16", "peak_vram_mib"
+      ]
+    },
+    "page_pipeline": {
+      "type": "object",
+      "required": [
+        "profile_id", "device", "status", "repeats", "lines_found", "stage_median_ms",
+        "total_median_ms", "pages_per_sec", "peak_vram_mib"
+      ]
+    }
+  }
+}

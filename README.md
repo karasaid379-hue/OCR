@@ -2,7 +2,7 @@
 
 An educational, research-oriented, multilingual **OCR / HTR** system built **from scratch** (no ready-made OCR/HTR engines or pretrained OCR weights such as Tesseract, EasyOCR, PaddleOCR, or pretrained TrOCR).
 
-> **Project Status:** **Phases P00–P13** are implemented (`src/api/`, `interface/`, `scripts/run_miras_app.py`, plus all P00–P12 backend pipelines). Recognition checkpoints currently discovered in `outputs/` are **synthetic pipeline-validation models** for the 6 active profiles; **real archival Ottoman & Arabic HTR acceptance remains blocked** pending licensed archival handwritten manuscripts and paleographic reviewer sign-off, and **`quran_mushaf_future` remains specialist-locked**. **Phase P14 (Final System Verification & Academic Report)** has not started yet.
+> **Project Status:** **Phases P00–P14** are complete! All core pipelines—image/PDF ingestion (`P01`), from-scratch preprocessing (`P02`), layout segmentation (`P03`), governance & annotation (`P04`), custom CRNN+BiLSTM+CTC (`P05–P11`), multi-script SQLite FTS5 search & export (`P12`), localhost REST API & 4-tab Web UI (`P13`), and final system verification & benchmarking (`P14`)—are implemented and verified. Synthetic GPU and rendered open-corpus benchmarks are measured on RTX 4060 Laptop GPU; **real archival Ottoman & Arabic HTR acceptance remains blocked** pending licensed archival handwritten manuscripts and paleographic reviewer sign-off, and **`quran_mushaf_future` remains specialist-locked**.
 
 ---
 
@@ -50,8 +50,23 @@ Defined in [project_profiles.yaml](project_profiles.yaml):
 | **P10** | `ottoman_handwritten` HTR style-scope gate, writer-disjoint splits, aug v2, redaction | `src/datasets/`, `src/evaluation/`, `src/training/` | Implemented (synthetic-validated) |
 | **P11** | `ar_handwritten` HTR tradition separation, disputed-GT review gallery, non-transfer audit | `src/datasets/`, `src/evaluation/` | Implemented (synthetic-validated) |
 | **P12** | Multi-script 4-tier normalization, local SQLite FTS5 index, governance & JSON/TXT/CSV/HTML exports | `src/search/`, `src/export/` | Implemented |
-| **P13** | Local web interface (`interface/`) & end-to-end API integration (`src/api/`) | `interface/`, `src/api/` | Pending |
-| **P14** | System verification, reproducible benchmarks, model cards & academic report | `docs/`, `scripts/` | Pending |
+| **P13** | Local web interface (`interface/`) & end-to-end API integration (`src/api/`) | `interface/`, `src/api/` | Implemented |
+| **P14** | System verification, CPU/CUDA profiling, benchmark synthesis & academic report | `src/evaluation/`, `docs/`, `scripts/` | Implemented |
+
+---
+
+## Measured Benchmark Highlights (P14 Verification, Synthetic/Rendered Validation Only)
+
+Measured on Windows 11 (`Python 3.13.16`, `torch 2.14.1+cu130`, `NVIDIA GeForce RTX 4060 Laptop GPU`, `8187.5 MiB` VRAM); see [docs/p14_final_technical_report.md](docs/p14_final_technical_report.md) for full caveats, ablation runs, and stage breakdowns:
+
+| Profile | Baseline Held-Out Test micro CER (Scope) | V2 Rendered Open-Corpus Test CER | Line Latency CPU / CUDA (ms, b=1) | CUDA Batch-16 Throughput (lines/s) | Peak VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|
+| `tr_latin_print` | `0.3465` (32 synthetic lines) | `0.0301` (`v2.1`, 3,305 lines) | `33.79 / 18.11` | `299.93` | `303.80` |
+| `ar_modern_print` | `0.1217` (81 synthetic lines) | — | `35.50 / 17.23` | `348.95` | `302.54` |
+| `ar_historical_print` | `0.1523` (81 synthetic lines) | — | `47.75 / 18.17` | `310.84` | `302.57` |
+| `ottoman_print` | `0.0802` (81 synthetic lines) | `0.0134` (`v2`, 3,123 lines) | `38.05 / 17.07` | `312.92` | `302.66` |
+| `ottoman_handwritten` | `0.0233` (80 synthetic pseudo-HTR) | — | `32.48 / 15.72` | `298.65` | `302.67` |
+| `ar_handwritten` | `0.0863` (128 synthetic pseudo-HTR) | — | `31.50 / 16.22` | `316.71` | `302.54` |
 
 ---
 
@@ -139,6 +154,8 @@ py -3.13 -m venv .venv
 - [docs/p11_ar_handwritten_style_scope.md](docs/p11_ar_handwritten_style_scope.md) — Phase P11 Arabic HTR style & tradition register (`ar_naskh`, `ar_ruqah`, `ar_maghrebi`, `ar_thuluth`, `ar_kufic`), single-sample inference guard, and support thresholds
 - [docs/p12_search_indexing_and_export.md](docs/p12_search_indexing_and_export.md) — Phase P12 diplomatic vs. search normalization, local SQLite FTS5 indexing, privacy redaction, and JSON/TXT/CSV/JSONL/HTML export guide
 - [docs/p13_web_ui_and_integration.md](docs/p13_web_ui_and_integration.md) — Phase P13 localhost web UI (`interface/`), API service (`src/api/`), profile/checkpoint honesty badges, security/retention policy, and end-to-end user guide
+- [docs/p14_final_technical_report.md](docs/p14_final_technical_report.md) — Phase P14 final academic/technical report, ablation synthesis, CPU/CUDA benchmarks, and real-corpus blockers
+- [docs/demo_walkthrough.md](docs/demo_walkthrough.md) — Step-by-step live demo walkthrough for the Web UI (`http://127.0.0.1:8780/`) and CLI pipelines
 - [docs/transcription_guidelines.md](docs/transcription_guidelines.md) — Diplomatic transcription rules, Unicode preservation, `SPECIAL_TOKENS_V1` (including `[[INSERTION:<text>]]`), P08 historical Arabic addendum, P09 Ottoman *matbu* addendum (`ottoman_diplomatic_v1`), P10 Ottoman HTR addendum (`ottoman_htr_diplomatic_v1`), and P11 Arabic HTR addendum (`ar_htr_diplomatic_v1` & disputed-GT adjudication)
 - [project_profiles.yaml](project_profiles.yaml) & [SOURCE_REGISTRY_TEMPLATE.csv](SOURCE_REGISTRY_TEMPLATE.csv) — Profile definitions and source/license registry template
 - [requirements.txt](requirements.txt) — Single-source pinned dependency manifest (`Python 3.13` + `PyTorch cu130` + `PyMuPDF`)
@@ -178,5 +195,6 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe scripts\search_ocr_index.py --self-test
 .\.venv\Scripts\python.exe scripts\export_ocr_results.py --self-test
 .\.venv\Scripts\python.exe scripts\run_miras_app.py --self-test
+.\.venv\Scripts\python.exe scripts\run_p14_system_benchmark.py --self-test
 .\.venv\Scripts\python.exe -m pytest -v
 ```

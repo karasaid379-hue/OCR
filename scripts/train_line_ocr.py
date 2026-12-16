@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from dataclasses import replace
+import gc
+import logging
 from pathlib import Path
 import sys
 import tempfile
@@ -204,5 +207,44 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _clean_exit_after_cuda_cli(exit_code: int) -> None:
+    """Avoid Windows PyTorch cuDNN LSTM DLL_PROCESS_DETACH crash on process teardown.
+
+    On Windows with PyTorch 2.14.1+cu130, cuDNN ``nn.LSTM`` backward contexts can trigger
+    ``0xC0000409`` during native C++ atexit/DLL teardown *after* Python ``main()`` has
+    already saved checkpoints and returned ``0``. Flushing streams, draining CUDA, and
+    exiting cleanly here preserves all outputs and avoids altering model math or in-process tests.
+    """
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    if sys.platform == "win32" and torch.cuda.is_initialized():
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+        gc.collect()
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
+        # Windows ExitProcess/os._exit still invokes cuDNN DLL_PROCESS_DETACH, which triggers
+        # 0xC0000409 on PyTorch 2.14.1+cu130 LSTM contexts; TerminateProcess after full flush avoids it.
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        k32.TerminateProcess.restype = ctypes.c_int
+        k32.TerminateProcess(k32.GetCurrentProcess(), int(exit_code))
+    raise SystemExit(exit_code)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    _clean_exit_after_cuda_cli(main())
